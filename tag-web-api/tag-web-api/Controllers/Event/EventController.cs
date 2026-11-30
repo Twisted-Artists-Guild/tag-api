@@ -470,6 +470,17 @@ namespace TAGWEBAPI.Controllers
                 return BadRequest(new { message = "Ticket sales must end after they start." });
             }
 
+            // The capacity can't drop below what the ticket tiers already hand out.
+            if (request.MaxOccupancy.HasValue)
+            {
+                var tiers = await _context.EventTicketTypes.AsNoTracking().Where(t => t.EventID == id).ToListAsync();
+                var fits = TicketCapacity.CheckFits(tiers, @event.MaxOccupancy);
+                if (fits != null)
+                {
+                    return BadRequest(new { message = fits });
+                }
+            }
+
             if (@event.StatusID == EventStatus.Published)
             {
                 var problems = GetPublishProblems(@event, checkNotEnded: false);

@@ -136,6 +136,28 @@ daylight saving. `startUtc` is the real moment, filled in when the event has a `
 
 Changing the event's own start or end later does not move dates that already exist; set the rule again to regenerate untouched ones.
 
+## Ticket types and capacity (story #423)
+
+An event's ticket tiers live in `EventTicketTypes` (the older `TicketTypes` table is for listing sales and is untouched).
+
+- A tier has a `name` (unique per event, ignoring case), `description`, `priceCents` (0 to 1,000,000; 0 is free), either a fixed
+  `quantity` **or** a `percent` of the event's capacity (never both), an optional sales window (`salesStart` / `salesEnd`, which must
+  end before the event ends), `maxPerOrder` (1 to 100, default 10) and `visibility` (`Public` or `Hidden`; hidden tiers are only
+  listed to people involved in the event). At most 30 tiers per event.
+- **Capacity:** the tiers can never add up to more than the event's `maxOccupancy`. A percentage rounds down. A percentage needs a
+  capacity; with no capacity set, tiers use fixed quantities and are not capped. Lowering the event's capacity below what the tiers
+  hand out is refused (`PUT /api/event/{id}/details`, 400).
+- `sold` is kept by ticket sales (#424). A tier can't go below what is sold and can't be deleted once anything sold (409).
+- A tier is `onSale` when both its own window and the event's sales window (from #420) are open and tickets remain.
+
+| Method and path | Who | Notes |
+| --- | --- | --- |
+| `GET /api/event/ticket-type-templates` | Anyone | Suggested names and descriptions (General Admission, VIP, Early Bird, Student, Member Exclusive, Weekend Pass, Donation) |
+| `GET /api/event/{id}/ticket-types` | Anyone for public events; hosts for drafts | `capacity`, `allocated`, `unallocated`, `canManage` and the tiers with `allocation`, `sold`, `remaining`, `onSale` |
+| `POST /api/event/{id}/ticket-types` | Admin and above | Needs `name` and `quantity` or `percent` |
+| `PUT /api/event/{id}/ticket-types/{typeId}` | Admin and above | Changes only what is sent. `clearSalesStart` / `clearSalesEnd` remove a time |
+| `DELETE /api/event/{id}/ticket-types/{typeId}` | Admin and above | Only while nothing is sold |
+
 ## Database
 
 Run `sql_scripts/332_venue_hosted_events.sql` before deploying the API. It makes `Events.ArtistID` optional and adds an index on
@@ -147,3 +169,6 @@ Run `sql_scripts/421_event_hosts.sql` to create the `EventHosts` table (story #4
 
 Run `sql_scripts/422_event_occurrences.sql` for `Events.RecurrenceRule` and the `EventOccurrences` table (story #422). One-time events
 need no rows. Safe to run again.
+
+Run `sql_scripts/423_event_ticket_types.sql` to create `EventTicketTypes` (story #423). It does not touch the old `TicketTypes`
+table. Safe to run again.
