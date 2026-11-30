@@ -108,6 +108,34 @@ log row (`event=host`).
 - `salesStart` / `salesEnd` bound ticket sales (both optional). Sales must end after they start and before the event ends. A time that is left out is kept as it was.
 - `checkInWindowMinutes` is how long before the event check-in staff may start scanning: 0 to 360, default 60.
 
+## Recurring events (story #422)
+
+An event with no rule is one-time. Setting a rule creates one **occurrence** per date, the first included (table
+`EventOccurrences`). Times are wall-clock, the same way event times are stored, so "6 PM every Wednesday" stays at 6 PM across
+daylight saving. `startUtc` is the real moment, filled in when the event has a `timeZoneId`.
+
+```json
+{ "frequency": "Weekly", "interval": 1, "daysOfWeek": ["Wednesday"], "count": 10 }
+{ "frequency": "Monthly", "interval": 1, "nthWeekday": 3, "until": "2027-06-30T00:00:00Z" }
+```
+
+- `frequency` is `Weekly` or `Monthly`; `interval` is every 1 to 12 weeks or months.
+- Weekly: `daysOfWeek` (empty = the weekday of the first date). The first date must fall on one of the days.
+- Monthly: `nthWeekday` 1 to 4, or -1 for the last, on the weekday of the first date. Left out, it repeats on the same day of the
+  month; a month without that day (the 31st) is skipped.
+- It ends at `count` (total, including the first) and/or `until` (inclusive). With neither, it runs for one year. Never more than 260 dates.
+- Setting the rule again keeps dates that were changed or cancelled by hand and past dates; the others follow the new rule.
+
+| Method and path | Who | Notes |
+| --- | --- | --- |
+| `GET /api/event/{id}/occurrences` | Anyone for public events; hosts for drafts | `recurrence`, `canManage`, `occurrences` |
+| `PUT /api/event/{id}/recurrence` | Admin and above | Sets the rule and creates the dates. 400 with a reason for a bad rule |
+| `DELETE /api/event/{id}/recurrence` | Admin and above | Back to one-time. Removes untouched dates, keeps changed or cancelled ones |
+| `POST /api/event/{id}/occurrences/{occurrenceId}/cancel` | Admin and above | Cancels one date |
+| `PUT /api/event/{id}/occurrences/{occurrenceId}` | Admin and above | Moves one date (`startTime`, `endTime`, `doors`) and/or sets `capacityOverride` (not above the event's capacity; `clearCapacityOverride` removes it). 409 if another date starts then |
+
+Changing the event's own start or end later does not move dates that already exist; set the rule again to regenerate untouched ones.
+
 ## Database
 
 Run `sql_scripts/332_venue_hosted_events.sql` before deploying the API. It makes `Events.ArtistID` optional and adds an index on
@@ -116,3 +144,6 @@ Run `sql_scripts/332_venue_hosted_events.sql` before deploying the API. It makes
 safe to run again and changes no data.
 
 Run `sql_scripts/421_event_hosts.sql` to create the `EventHosts` table (story #421). Existing events need no rows. Safe to run again.
+
+Run `sql_scripts/422_event_occurrences.sql` for `Events.RecurrenceRule` and the `EventOccurrences` table (story #422). One-time events
+need no rows. Safe to run again.
