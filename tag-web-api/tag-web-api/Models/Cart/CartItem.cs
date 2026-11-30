@@ -17,9 +17,20 @@ namespace TAGWEBAPI.Models
 		[Column("cart_id")]
 		public int CartId { get; set; }
 
-		[Required]
+		// Set for a merchandise line. A ticket line has EventTicketTypeId instead (exactly one of the two).
 		[Column("listing_id")]
-		public int ListingId { get; set; }
+		public int? ListingId { get; set; }
+
+		[Column("event_ticket_type_id")]
+		public int? EventTicketTypeId { get; set; }
+
+		// The date of a recurring event. Empty for a one-time event.
+		[Column("occurrence_id")]
+		public int? OccurrenceId { get; set; }
+
+		[ForeignKey("EventTicketTypeId")]
+		[JsonIgnore]
+		public EventTicketType? EventTicketType { get; set; }
 
 		[Required]
 		[Column("quantity")]

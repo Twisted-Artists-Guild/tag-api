@@ -158,6 +158,42 @@ An event's ticket tiers live in `EventTicketTypes` (the older `TicketTypes` tabl
 | `PUT /api/event/{id}/ticket-types/{typeId}` | Admin and above | Changes only what is sent. `clearSalesStart` / `clearSalesEnd` remove a time |
 | `DELETE /api/event/{id}/ticket-types/{typeId}` | Admin and above | Only while nothing is sold |
 
+## Buying tickets through the cart (story #424)
+
+Tickets go through the same cart as merchandise, with these rules:
+
+- A cart line is a **ticket line** (`eventTicketTypeId`, plus `occurrenceId` for a recurring event) or a merchandise line, never both in one cart.
+- A ticket can be added only if the event is published at a public venue, the tier is `Public`, on sale (tier and event windows), the
+  date exists and hasn't been cancelled or finished, and the quantity is within `maxPerOrder` (counting what is already in the cart).
+  A recurring event needs a date; a one-time event refuses one.
+- **Only free tickets can be bought for now.** Paid tickets are refused (409) until the secure paid checkout (#440): today's checkout
+  trusts the prices the browser sends and does not verify the Stripe payment.
+- **No overselling.** Sold and held tickets are counted per ticket type **and per date** (`EventTicketInventory`). Every change runs
+  under a per-event database lock, so two buyers can't both take the last ticket. A date can also have a smaller capacity
+  (`capacityOverride`, #422) shared by all its ticket types.
+- **Holds.** `POST /api/cart/checkout/start` reserves the tickets for 15 minutes (replacing any earlier hold). Expired holds are given
+  back automatically. Placing the order turns the hold into sold tickets; with no hold (or an expired one) it still works while tickets remain.
+- `POST /api/order/place-order` on a ticket cart issues one ticket per seat (`EventTickets`, a random 128-bit `ticketCode`, the buyer's
+  name), records an `EventTicketTransactions` row (gross, the 6.5% platform fee, processor fee, net, and the settling owner: the
+  event's artist, or the venue for a venue-hosted event) and empties the cart. The platform fee comes out of the organizer's
+  proceeds; the buyer pays the ticket price.
+
+| Method and path | Who | Notes |
+| --- | --- | --- |
+| `GET /api/cart/tickets` | Signed in | The buyer's ticket lines with event, date and whether each is still valid, and when the hold expires |
+| `POST /api/cart/tickets/add` | Signed in | `{ "eventTicketTypeId": 3, "occurrenceId": 12, "quantity": 2 }`. Adding the same ticket again adds to its quantity |
+| `PUT /api/cart/tickets/update` | Signed in | Same body; quantity 0 removes it |
+| `DELETE /api/cart/tickets/remove` | Signed in | Same body |
+| `POST /api/cart/checkout/start` | Signed in | Reserves the tickets for 15 minutes. 409 with a reason if there are not enough |
+| `DELETE /api/cart/checkout/hold` | Signed in | Gives the tickets back |
+| `GET /api/event/{id}/tickets?occurrenceId=` | Check-in staff and above | The issued tickets (at most 500) and the total |
+| `POST /api/event/{id}/tickets/{ticketId}/cancel` | Admin and above | Marks the ticket `Refunded` (paid) or `Cancelled` (free), puts the seat back on sale and records the refunded amount. Used or already cancelled tickets return 409. **The money is refunded by hand in Stripe for now** (`refundDueCents` says how much) |
+
+**Cart and order endpoints now need sign-in.** Every `/api/cart` and `/api/order` endpoint takes the user from the token. A user id sent
+in the request is only accepted when it is the signed-in user (otherwise 403). Buyer orders are visible to the buyer and staff; an
+artist's orders (and shipping them) to that artist's users and staff. Merchandise checkout still trusts the client's payment intent;
+that is tracked in #440.
+
 ## Database
 
 Run `sql_scripts/332_venue_hosted_events.sql` before deploying the API. It makes `Events.ArtistID` optional and adds an index on
@@ -172,3 +208,7 @@ need no rows. Safe to run again.
 
 Run `sql_scripts/423_event_ticket_types.sql` to create `EventTicketTypes` (story #423). It does not touch the old `TicketTypes`
 table. Safe to run again.
+
+Run `sql_scripts/424_event_tickets.sql` (story #424, after 422 and 423). It makes `cart_items.listing_id` and `order_items.listing_id`
+optional, adds the ticket columns to both, and creates `EventTicketInventory`, `EventTicketHolds`, `EventTickets` and
+`EventTicketTransactions`. Existing cart and order lines are unchanged. Safe to run again.

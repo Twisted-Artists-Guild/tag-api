@@ -25,11 +25,31 @@ namespace TAGWEBAPI.Controllers
             _ledgerService = ledgerService;
         }
 
+        // Orders are private to the buyer (and staff). Seller views are private to that artist's users (and staff).
+        private async Task<bool> MayViewBuyerOrdersAsync(int userId)
+        {
+            var current = VenueAccess.GetUserId(User);
+            return current.HasValue && (current.Value == userId || await VenueAccess.IsStaffAsync(_context, current.Value));
+        }
+
+        private async Task<bool> MayManageArtistAsync(int artistId)
+        {
+            var current = VenueAccess.GetUserId(User);
+            return current.HasValue && await ArtistAccess.CanManageAsync(_context, artistId, current.Value);
+        }
+
+        private ObjectResult NotAllowed(string message) => StatusCode(StatusCodes.Status403Forbidden, new { message });
+
         // GET: api/order/user/5
         // Get all orders grouped for a specific buyer
         [HttpGet("user/{userId}")]
         public async Task<IActionResult> GetUserOrders(int userId)
         {
+            if (!await MayViewBuyerOrdersAsync(userId))
+            {
+                return NotAllowed("Those are not your orders.");
+            }
+
             var orders = await _context.Orders
                 .Include(o => o.Items)
                     .ThenInclude(i => i.Listing)
@@ -45,6 +65,11 @@ namespace TAGWEBAPI.Controllers
         [HttpGet("artist/{artistId}")]
         public async Task<IActionResult> GetArtistOrders(int artistId)
         {
+            if (!await MayManageArtistAsync(artistId))
+            {
+                return NotAllowed("You can't see this artist's orders.");
+            }
+
             var orders = await _context.Orders
                 .Include(o => o.Items)
                     .ThenInclude(i => i.Listing)
@@ -80,6 +105,9 @@ namespace TAGWEBAPI.Controllers
         {
             if (userId == null && artistId == null) return BadRequest("Must provide userId or artistId to auth.");
 
+            if (userId.HasValue && !await MayViewBuyerOrdersAsync(userId.Value)) return NotAllowed("Those are not your orders.");
+            if (artistId.HasValue && !await MayManageArtistAsync(artistId.Value)) return NotAllowed("You can't see this artist's orders.");
+
             var query = _context.Orders
                 .Include(o => o.Items)
                     .ThenInclude(i => i.Listing)
@@ -114,6 +142,21 @@ namespace TAGWEBAPI.Controllers
         [HttpPost("place-order")]
         public async Task<IActionResult> PlaceOrder([FromBody] PlaceOrderRequest request)
         {
+            // The buyer is the signed-in user. A user id in the request is only accepted when it is the same person.
+            var currentUserId = VenueAccess.GetUserId(User);
+            if (currentUserId == null) return Unauthorized();
+            if (request.UserId != 0 && request.UserId != currentUserId.Value) return NotAllowed("You can only place your own order.");
+            request.UserId = currentUserId.Value;
+
+            // A cart of tickets is a ticket order: it issues tickets and, for now, only takes free ones.
+            var ticketCart = await _context.Carts.Include(c => c.Items).FirstOrDefaultAsync(c => c.UserId == request.UserId);
+            if (ticketCart != null && TicketCheckout.HasTickets(ticketCart))
+            {
+                var (placed, problem) = await new TicketCheckout(_context).PlaceAsync(request.UserId, DateTime.UtcNow);
+                if (problem != null) return StatusCode(problem.Status, new { message = problem.Message });
+                return Ok(new { OrderId = placed!.Order.Id, OrderNumber = placed.Order.OrderNumber, TotalCents = placed.Order.TotalCents, Status = placed.Order.Status, TicketCount = placed.TicketCount });
+            }
+
             // 1. Fetch Cart
             var cart = await _context.Carts
                 .Include(c => c.Items)
@@ -233,6 +276,8 @@ namespace TAGWEBAPI.Controllers
         [HttpPost("{id}/ship")]
         public async Task<IActionResult> MarkOrderAsShipped(int id, [FromQuery] int artistId)
         {
+            if (!await MayManageArtistAsync(artistId)) return NotAllowed("You are not authorized to update this order.");
+
             var order = await _context.Orders
                 .Include(o => o.Items)
                     .ThenInclude(i => i.Listing)
