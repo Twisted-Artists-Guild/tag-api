@@ -62,6 +62,9 @@ public class Event
 
     public EventStatus StatusID { get; set; } = EventStatus.Draft;
 
+    // How the event repeats (JSON, see RecurrenceRule). Null for a one-time event.
+    public string? RecurrenceRule { get; set; }
+
     // IANA time zone the event takes place in (for example America/New_York). Null for events created before time
     // zones were recorded.
     public string? TimeZoneId { get; set; }

@@ -1098,6 +1098,7 @@ namespace TAGWEBAPI.Controllers
                 @event.SalesStart,
                 @event.SalesEnd,
                 @event.CheckInWindowMinutes,
+                @event.RecurrenceRule,
             };
         }
 
