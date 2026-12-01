@@ -59,9 +59,15 @@ namespace TAGWEBAPI.Models
         [Column("order_id")]
         public int OrderId { get; set; }
 
-        [Required]
         [Column("listing_id")]
-        public int ListingId { get; set; }
+        public int? ListingId { get; set; }
+
+        // Set for a ticket line (instead of ListingId), with the date for a recurring event.
+        [Column("event_ticket_type_id")]
+        public int? EventTicketTypeId { get; set; }
+
+        [Column("occurrence_id")]
+        public int? OccurrenceId { get; set; }
 
         [Required]
         [Column("quantity")]

@@ -46,6 +46,14 @@ namespace TAGWEBAPI.Data
 
         public DbSet<EventTicketType> EventTicketTypes { get; set; }
 
+        public DbSet<EventTicket> EventTickets { get; set; }
+
+        public DbSet<EventTicketTransaction> EventTicketTransactions { get; set; }
+
+        public DbSet<EventTicketInventory> EventTicketInventory { get; set; }
+
+        public DbSet<EventTicketHold> EventTicketHolds { get; set; }
+
         public DbSet<EventCategory> EventCategories { get; set; }
 
         public DbSet<ExternalLink> ExternalLinks { get; set; }
@@ -220,6 +228,10 @@ namespace TAGWEBAPI.Data
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventHostConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventOccurrenceConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketTypeConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketTransactionConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketInventoryConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketHoldConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.StaffConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.StaffRoleConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.TicketConfiguration());

@@ -1,0 +1,141 @@
+// <copyright file="EventTicket.cs" company="Twisted Artists Guild">
+// Copyright © Twisted Artists Guild. All rights reserved
+// </copyright>
+
+namespace TAGWEBAPI.Models;
+
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
+
+public enum EventTicketStatus
+{
+    Active = 0,
+    Used = 1,
+    Refunded = 2,
+    Cancelled = 3,
+}
+
+/// <summary>One ticket held by a person for one date of an event. Issued when an order is placed.</summary>
+public class EventTicket
+{
+    public int EventTicketID { get; set; }
+
+    public int EventID { get; set; }
+
+    // The date, for a recurring event. Null for a one-time event.
+    public int? OccurrenceID { get; set; }
+
+    public int EventTicketTypeID { get; set; }
+
+    // The buyer (the sign-in id, the same as Order.UserId).
+    public int OwnerUserID { get; set; }
+
+    [MaxLength(200)]
+    public string? AttendeeName { get; set; }
+
+    // Unguessable and unique. The QR code and printed identifier are built from it (story #425).
+    [Required]
+    [MaxLength(64)]
+    public string TicketCode { get; set; } = string.Empty;
+
+    public EventTicketStatus Status { get; set; } = EventTicketStatus.Active;
+
+    public int UnitPriceCents { get; set; }
+
+    public int? OrderItemID { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    [JsonIgnore]
+    public Event? Event { get; set; }
+}
+
+/// <summary>The money side of a ticket order line: gross, the platform fee, and what the organizer keeps.</summary>
+public class EventTicketTransaction
+{
+    public int EventTicketTransactionID { get; set; }
+
+    public int OrderID { get; set; }
+
+    public int? OrderItemID { get; set; }
+
+    public int EventID { get; set; }
+
+    public int? OccurrenceID { get; set; }
+
+    public int EventTicketTypeID { get; set; }
+
+    public int Quantity { get; set; }
+
+    public int GrossCents { get; set; }
+
+    public int PlatformFeeCents { get; set; }
+
+    public int ProcessorFeeCents { get; set; }
+
+    // Gross less the platform fee and the processor fee. What the organizer settles.
+    public int NetCents { get; set; }
+
+    // Who settles it: "Artist" or "Venue", and which one. The financial owner of the event.
+    [Required]
+    [MaxLength(16)]
+    public string OwnerType { get; set; } = "Artist";
+
+    public int OwnerID { get; set; }
+
+    public int RefundedQuantity { get; set; }
+
+    public int RefundedCents { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>How many tickets of a tier are sold or being held for one date. One row per tier and date.</summary>
+public class EventTicketInventory
+{
+    public int EventTicketInventoryID { get; set; }
+
+    public int EventTicketTypeID { get; set; }
+
+    public int? OccurrenceID { get; set; }
+
+    public int Sold { get; set; }
+
+    // Tickets reserved for people who are checking out, until their hold expires.
+    public int Held { get; set; }
+}
+
+/// <summary>A short reservation of tickets while a buyer checks out.</summary>
+public class EventTicketHold
+{
+    public int EventTicketHoldID { get; set; }
+
+    public int UserID { get; set; }
+
+    public int EventTicketTypeID { get; set; }
+
+    public int? OccurrenceID { get; set; }
+
+    public int Quantity { get; set; }
+
+    public DateTime ExpiresAt { get; set; }
+
+    // Set when the hold was given back (expired or replaced) or turned into tickets.
+    public DateTime? ReleasedAt { get; set; }
+
+    public DateTime? ConsumedAt { get; set; }
+
+    public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>Fee arithmetic for ticket sales. The platform keeps 6.5% of the price; the buyer pays the ticket price.</summary>
+public static class TicketPricing
+{
+    public const decimal PlatformFeeRate = 0.065m;
+
+    public static int PlatformFeeCents(int grossCents) =>
+        (int)Math.Round(grossCents * PlatformFeeRate, MidpointRounding.AwayFromZero);
+
+    public static int NetCents(int grossCents, int processorFeeCents = 0) =>
+        Math.Max(grossCents - PlatformFeeCents(grossCents) - processorFeeCents, 0);
+}

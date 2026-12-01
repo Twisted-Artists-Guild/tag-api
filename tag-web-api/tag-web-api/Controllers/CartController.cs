@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TAGWEBAPI.Data;
@@ -9,7 +10,10 @@ using System.Collections.Generic;
 
 namespace TAGWEBAPI.Controllers
 {
+    // Everything here belongs to the signed-in buyer. The user comes from the token; a user id sent in the request is
+    // only accepted when it is the same person, so nobody can read or change another buyer's cart.
     [ApiController]
+    [Authorize]
     [Route("api/[controller]")]
     public class CartController : ControllerBase
     {
@@ -20,14 +24,33 @@ namespace TAGWEBAPI.Controllers
             _context = context;
         }
 
+        // The signed-in user, or the response to send when the request is for someone else.
+        private IActionResult? Reject(int requestedUserId, out int userId)
+        {
+            var current = VenueAccess.GetUserId(User);
+            userId = current ?? 0;
+            if (current == null)
+            {
+                return Unauthorized();
+            }
+
+            return requestedUserId == current.Value ? null : StatusCode(StatusCodes.Status403Forbidden, new { message = "That is not your cart." });
+        }
+
         // 1. GET: Fetch the user's active cart
         [HttpGet]
         public async Task<IActionResult> GetCart([FromQuery] int userId)
         {
+            var rejected = Reject(userId, out var currentUserId);
+            if (rejected != null)
+            {
+                return rejected;
+            }
+
             var cart = await _context.Carts
                 .Include(c => c.Items)
                     .ThenInclude(i => i.Listing)
-                .FirstOrDefaultAsync(c => c.UserId == userId);
+                .FirstOrDefaultAsync(c => c.UserId == currentUserId);
 
             // If user has no cart, send an empty response, don't create one until they add an item.
             if (cart == null)
@@ -44,14 +67,25 @@ namespace TAGWEBAPI.Controllers
         [HttpPost("add")]
         public async Task<IActionResult> AddToCart([FromBody] AddItemRequest request)
         {
+            var rejected = Reject(request.UserId, out var currentUserId);
+            if (rejected != null)
+            {
+                return rejected;
+            }
+
             // Find or create cart
             var cart = await _context.Carts
                 .Include(c => c.Items)
-                .FirstOrDefaultAsync(c => c.UserId == request.UserId);
+                .FirstOrDefaultAsync(c => c.UserId == currentUserId);
+
+            if (cart != null && cart.Items.Any(i => i.EventTicketTypeId.HasValue))
+            {
+                return Conflict(new { message = "Your cart has tickets. Check out or empty it before adding other items." });
+            }
 
             if (cart == null)
             {
-                cart = new Cart { UserId = request.UserId, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow };
+                cart = new Cart { UserId = currentUserId, CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow };
                 _context.Carts.Add(cart);
                 await _context.SaveChangesAsync();
             }
@@ -86,9 +120,15 @@ namespace TAGWEBAPI.Controllers
         [HttpPut("update")]
         public async Task<IActionResult> UpdateQuantity([FromBody] UpdateItemRequest request)
         {
+            var rejected = Reject(request.UserId, out var currentUserId);
+            if (rejected != null)
+            {
+                return rejected;
+            }
+
             var cart = await _context.Carts
                 .Include(c => c.Items)
-                .FirstOrDefaultAsync(c => c.UserId == request.UserId);
+                .FirstOrDefaultAsync(c => c.UserId == currentUserId);
 
             if (cart == null) return NotFound("Cart not found");
 
@@ -117,9 +157,15 @@ namespace TAGWEBAPI.Controllers
         [HttpDelete("remove")]
         public async Task<IActionResult> RemoveFromCart([FromBody] RemoveItemRequest request)
         {
+            var rejected = Reject(request.UserId, out var currentUserId);
+            if (rejected != null)
+            {
+                return rejected;
+            }
+
             var cart = await _context.Carts
                 .Include(c => c.Items)
-                .FirstOrDefaultAsync(c => c.UserId == request.UserId);
+                .FirstOrDefaultAsync(c => c.UserId == currentUserId);
 
             if (cart == null) return NotFound("Cart not found");
 
