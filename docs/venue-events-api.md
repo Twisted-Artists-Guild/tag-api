@@ -212,3 +212,7 @@ table. Safe to run again.
 Run `sql_scripts/424_event_tickets.sql` (story #424, after 422 and 423). It makes `cart_items.listing_id` and `order_items.listing_id`
 optional, adds the ticket columns to both, and creates `EventTicketInventory`, `EventTicketHolds`, `EventTickets` and
 `EventTicketTransactions`. Existing cart and order lines are unchanged. Safe to run again.
+
+**Sample data (optional, for testing):** `sql_scripts/424_sample_events.sql` adds six `sample-event-*` events at the sample venues from
+`335_sample_venues.sql` (one-time, weekly recurring, paid tiers, not yet on sale, draft, cancelled). Run it after 420 to 424. Take them
+out, with any tickets bought for them, using `424_sample_events_remove.sql`. Both are safe to run again.
