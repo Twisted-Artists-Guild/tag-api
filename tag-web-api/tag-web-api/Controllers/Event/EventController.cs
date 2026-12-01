@@ -28,11 +28,13 @@ namespace TAGWEBAPI.Controllers
 
         private readonly TAGDBContext _context;
         private readonly ILogger<EventController>? _logger;
+        private readonly NotificationPinger? _pinger;
 
-        public EventController(TAGDBContext context, ILogger<EventController>? logger = null)
+        public EventController(TAGDBContext context, ILogger<EventController>? logger = null, NotificationPinger? pinger = null)
         {
             _context = context;
             _logger = logger;
+            _pinger = pinger;
         }
 
         // Lists published events. With venueId and/or upcoming=true the list is narrowed, ordered by start time and
@@ -454,6 +456,11 @@ namespace TAGWEBAPI.Controllers
                 return BadRequest(new { message = error });
             }
 
+            // What ticket holders would notice changing, compared after the save.
+            var titleBefore = @event.Title;
+            var scheduleBefore = (@event.StartTime, @event.EndTime, @event.Doors);
+            var zoneBefore = @event.TimeZoneId;
+
             ApplyDetails(@event, request);
             if (@event.EndTime <= @event.StartTime)
             {
@@ -492,6 +499,29 @@ namespace TAGWEBAPI.Controllers
 
             await _context.SaveChangesAsync();
             await WriteAuditAsync("Event updated", "update", $"eventId={id};venueId={@event.VenueID};actingUserId={userId.Value}", userId.Value);
+
+            // People holding tickets are told when the name, the date or the time zone of a public event changes.
+            if (@event.StatusID == EventStatus.Published)
+            {
+                var changes = new List<string>();
+                if (@event.Title != titleBefore)
+                {
+                    changes.Add("the name");
+                }
+
+                if ((@event.StartTime, @event.EndTime, @event.Doors) != scheduleBefore)
+                {
+                    changes.Add("the date or time");
+                }
+
+                if (@event.TimeZoneId != zoneBefore)
+                {
+                    changes.Add("the time zone");
+                }
+
+                await new EventNotifier(_context, _pinger).UpdatedAsync(id, changes);
+            }
+
             return Ok(MapEventForApi(@event, true));
         }
 
@@ -568,6 +598,17 @@ namespace TAGWEBAPI.Controllers
                 operation,
                 $"eventId={id};venueId={@event.VenueID};from={from};to={target};staff={isStaff};actingUserId={userId.Value}",
                 userId.Value);
+
+            // Tell the people it matters to: ticket holders of a cancelled event, the people who run a newly public one.
+            if (target == EventStatus.Cancelled)
+            {
+                await new EventNotifier(_context, _pinger).CancelledEventAsync(id);
+            }
+            else if (target == EventStatus.Published)
+            {
+                await new EventNotifier(_context, _pinger).PublishedAsync(id, userId.Value);
+            }
+
             return Ok(MapEventForApi(@event, true));
         }
 

@@ -161,6 +161,8 @@ builder.Services.AddSingleton<PricingCalculatorService>();
 builder.Services.Configure<TicketQrOptions>(builder.Configuration.GetSection(TicketQrOptions.SectionName));
 builder.Services.AddSingleton<TicketQrSigner>();
 builder.Services.AddSingleton(TimeProvider.System);
+builder.Services.AddSingleton<TAGWEBAPI.Controllers.NotificationPinger>();
+builder.Services.AddHostedService<TAGWEBAPI.Controllers.ReminderService>();
 Console.WriteLine(textprefix + "Pricing calculator service configured.");
 
 
