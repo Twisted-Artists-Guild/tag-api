@@ -33,10 +33,15 @@ public class EventTicket
     [MaxLength(200)]
     public string? AttendeeName { get; set; }
 
-    // Unguessable and unique. The QR code and printed identifier are built from it (story #425).
+    // Unguessable and unique. The QR code and printed identifier are built from it.
     [Required]
     [MaxLength(64)]
     public string TicketCode { get; set; } = string.Empty;
+
+    // The printed identifier: date, time, readable event code and the token, for example
+    // 20260811_1700_studios_wednesday_class_<token>. Built when the ticket is issued.
+    [MaxLength(120)]
+    public string? TicketIdentifier { get; set; }
 
     public EventTicketStatus Status { get; set; } = EventTicketStatus.Active;
 

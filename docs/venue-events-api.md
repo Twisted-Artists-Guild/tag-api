@@ -194,6 +194,34 @@ in the request is only accepted when it is the signed-in user (otherwise 403). B
 artist's orders (and shipping them) to that artist's users and staff. Merchandise checkout still trusts the client's payment intent;
 that is tracked in #440.
 
+## Ticket identifier, signed QR code and My Tickets (story #425)
+
+Every ticket has a printed **identifier**: `{yyyyMMdd}_{HHmm}_{event code}_{token}`, for example
+`20260811_1700_studio_s_wednesday_class_3f9a0c1d5e7b42a6b8c0d1e2f3a4b5c6`. The date and time are the date's wall-clock start, the event
+code is made from the event's path (letters and digits, at most 40 characters), and the token is the ticket's random 128-bit secret
+(unique, never reused). It is stored in `EventTickets.TicketIdentifier` (unique).
+
+The **QR code** holds `TAGT1.{eventId}.{ticketIdentifier}.{keyId}.{signature}`. The signature is an HMAC-SHA256 over everything before it,
+so an altered or forged code is refused before any database lookup (`TicketQrSigner.Verify`; the check-in story #426 uses it and then looks the
+ticket up by its token). Only **Active** tickets get a code.
+
+**Signing keys are secrets.** Set them outside source control:
+
+| Setting | Meaning |
+| --- | --- |
+| `TicketQr:ActiveKeyId` (`TicketQr__ActiveKeyId`) | The key used to sign new codes, e.g. `k1` |
+| `TicketQr:Keys:<id>` (`TicketQr__Keys__k1`) | Base64 text of at least 32 random bytes. Make one with `[Convert]::ToBase64String((1..32 \| % { [byte](Get-Random -Maximum 256) }))` or `openssl rand -base64 32` |
+
+Locally use `dotnet user-secrets set "TicketQr:ActiveKeyId" "dev1"` and `dotnet user-secrets set "TicketQr:Keys:dev1" "<key>"`; in production use
+environment variables. **To rotate:** add a new key id, make it the active one, and keep the old key listed until its tickets are no longer
+needed (old codes keep verifying). Removing a key makes its codes invalid. With no usable key the API still issues tickets but returns no QR
+payload (`qrAvailable: false`).
+
+| Method and path | Who | Notes |
+| --- | --- | --- |
+| `GET /api/tickets/mine?orderId=` | Signed in | The caller's tickets (all statuses, newest first, at most 200) with their event and date |
+| `GET /api/tickets/mine/{ticketId}` | The ticket's owner | One ticket with `qrPayload` (null unless the ticket is Active and a key is set). Someone else's ticket is 404 |
+
 ## Database
 
 Run `sql_scripts/332_venue_hosted_events.sql` before deploying the API. It makes `Events.ArtistID` optional and adds an index on
@@ -212,3 +240,10 @@ table. Safe to run again.
 Run `sql_scripts/424_event_tickets.sql` (story #424, after 422 and 423). It makes `cart_items.listing_id` and `order_items.listing_id`
 optional, adds the ticket columns to both, and creates `EventTicketInventory`, `EventTicketHolds`, `EventTickets` and
 `EventTicketTransactions`. Existing cart and order lines are unchanged. Safe to run again.
+
+**Sample data (optional, for testing):** `sql_scripts/424_sample_events.sql` adds six `sample-event-*` events at the sample venues from
+`335_sample_venues.sql` (one-time, weekly recurring, paid tiers, not yet on sale, draft, cancelled). Run it after 420 to 424. Take them
+out, with any tickets bought for them, using `424_sample_events_remove.sql`. Both are safe to run again.
+
+Run `sql_scripts/425_ticket_identifier.sql` (story #425, after 424). It adds `EventTickets.TicketIdentifier`, fills it in for tickets issued
+before, and makes it unique. Safe to run again.
