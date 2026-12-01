@@ -222,6 +222,38 @@ payload (`qrAvailable: false`).
 | `GET /api/tickets/mine?orderId=` | Signed in | The caller's tickets (all statuses, newest first, at most 200) with their event and date |
 | `GET /api/tickets/mine/{ticketId}` | The ticket's owner | One ticket with `qrPayload` (null unless the ticket is Active and a key is set). Someone else's ticket is 404 |
 
+## Checking tickets in (story #426)
+
+`POST /api/event/{id}/check-ins` checks one ticket in. It is for the **Check-in role and above** on the event (and platform staff): a
+ReadOnly host gets 403, a stranger 404, a signed-out caller 401, and 503 if no QR signing key is set. Every other outcome is HTTP 200
+with a `result` the scanner can show:
+
+| `result` | Meaning |
+| --- | --- |
+| `Admitted` | Welcome in. The ticket is now `Used` and a row is written to `CheckIns` (ticket, staff user, device, time) |
+| `AlreadyUsed` | Scanned before. Says when (`checkedInAt`) and by whom (`checkedInBy`). The check is also enforced by a unique index, so two scans at the same moment admit only one |
+| `Invalid` | Not a Guild code, forged or altered (the signature is checked before any lookup) |
+| `WrongEvent` | A genuine code for a different event |
+| `NotFound` | A genuine signature but no such ticket (or its identifier doesn't match) |
+| `NotActive` | The ticket was refunded or cancelled |
+| `EventNotActive` | The event is not published (for example cancelled) or that date was cancelled |
+| `WrongDate` | A date was chosen (`occurrenceId`) and the ticket is for another date |
+| `TooEarly` | Check-in has not opened. `opensAtUtc` says when |
+| `Ended` | The event or date has finished |
+
+**The check-in window** opens `checkInWindowMinutes` before the **doors** open (0 to 360, default 60, set on the event) and closes when the
+event or date ends. Times are wall-clock; with the event's `timeZoneId` they are turned into real moments, and **without a time zone
+they are taken as UTC**, so set a time zone on any event you will scan. For a recurring event each ticket is checked against **its own
+date's** doors and end; sending `occurrenceId` also requires the ticket to be for that date.
+
+Body: `{ "code": "<what the QR says>", "occurrenceId": 12, "deviceInfo": "Mobile Chrome on Android" }` (`occurrenceId` and `deviceInfo` are
+optional; the device text is trimmed and kept to 200 characters).
+
+| Method and path | Who | Notes |
+| --- | --- | --- |
+| `POST /api/event/{id}/check-ins` | Check-in role and above | Scans one code, see above |
+| `GET /api/event/{id}/check-ins/summary?occurrenceId=` | Check-in role and above | `total` valid tickets (Active or Used), `checkedIn`, and the 20 latest scans |
+
 ## Database
 
 Run `sql_scripts/332_venue_hosted_events.sql` before deploying the API. It makes `Events.ArtistID` optional and adds an index on
@@ -247,3 +279,6 @@ out, with any tickets bought for them, using `424_sample_events_remove.sql`. Bot
 
 Run `sql_scripts/425_ticket_identifier.sql` (story #425, after 424). It adds `EventTickets.TicketIdentifier`, fills it in for tickets issued
 before, and makes it unique. Safe to run again.
+
+Run `sql_scripts/426_check_ins.sql` (story #426, after 425) to create `CheckIns`. The unique index on `EventTicketID` is what makes a ticket
+admit only once. Safe to run again.
