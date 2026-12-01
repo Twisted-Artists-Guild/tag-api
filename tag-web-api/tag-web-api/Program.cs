@@ -160,6 +160,7 @@ Console.WriteLine(textprefix + "Modern Treasury ledger service configured.");
 builder.Services.AddSingleton<PricingCalculatorService>();
 builder.Services.Configure<TicketQrOptions>(builder.Configuration.GetSection(TicketQrOptions.SectionName));
 builder.Services.AddSingleton<TicketQrSigner>();
+builder.Services.AddSingleton(TimeProvider.System);
 Console.WriteLine(textprefix + "Pricing calculator service configured.");
 
 
