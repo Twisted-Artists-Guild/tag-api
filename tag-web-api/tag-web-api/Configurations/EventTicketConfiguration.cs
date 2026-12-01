@@ -16,8 +16,10 @@ public class EventTicketConfiguration : IEntityTypeConfiguration<EventTicket>
         builder.HasKey(t => t.EventTicketID);
         builder.Property(t => t.TicketCode).IsRequired().HasMaxLength(64);
         builder.Property(t => t.AttendeeName).HasMaxLength(200);
+        builder.Property(t => t.TicketIdentifier).HasMaxLength(120);
         builder.Property(t => t.Status).HasConversion<int>();
         builder.HasIndex(t => t.TicketCode).IsUnique();
+        builder.HasIndex(t => t.TicketIdentifier).IsUnique();
         builder.HasIndex(t => t.OwnerUserID);
         builder.HasIndex(t => new { t.EventID, t.OccurrenceID });
         builder.HasOne(t => t.Event).WithMany().HasForeignKey(t => t.EventID).OnDelete(DeleteBehavior.Restrict);

@@ -107,6 +107,7 @@ namespace TAGWEBAPI.Controllers
                     var item = itemByContext[line];
                     for (var i = 0; i < line.Line.Quantity; i++)
                     {
+                        var code = NewTicketCode();
                         _context.EventTickets.Add(new EventTicket
                         {
                             EventID = line.Event.EventID,
@@ -114,7 +115,8 @@ namespace TAGWEBAPI.Controllers
                             EventTicketTypeID = line.Type.EventTicketTypeID,
                             OwnerUserID = userId,
                             AttendeeName = buyer?.Name is { Length: > 0 } name ? name[..Math.Min(name.Length, 200)] : null,
-                            TicketCode = NewTicketCode(),
+                            TicketCode = code,
+                            TicketIdentifier = TicketIdentity.Build(line.Occurrence?.StartTime ?? line.Event.StartTime, line.Event.Path, code),
                             UnitPriceCents = line.Type.PriceCents,
                             OrderItemID = item.Id,
                             CreatedAt = now,
