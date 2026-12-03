@@ -18,11 +18,13 @@ namespace TAGWEBAPI.Controllers
     {
         private readonly TAGDBContext _context;
         private readonly IModernTreasuryLedgerService _ledgerService;
+        private readonly NotificationPinger? _pinger;
 
-        public OrderController(TAGDBContext context, IModernTreasuryLedgerService ledgerService)
+        public OrderController(TAGDBContext context, IModernTreasuryLedgerService ledgerService, NotificationPinger? pinger = null)
         {
             _context = context;
             _ledgerService = ledgerService;
+            _pinger = pinger;
         }
 
         // Orders are private to the buyer (and staff). Seller views are private to that artist's users (and staff).
@@ -152,7 +154,7 @@ namespace TAGWEBAPI.Controllers
             var ticketCart = await _context.Carts.Include(c => c.Items).FirstOrDefaultAsync(c => c.UserId == request.UserId);
             if (ticketCart != null && TicketCheckout.HasTickets(ticketCart))
             {
-                var (placed, problem) = await new TicketCheckout(_context).PlaceAsync(request.UserId, DateTime.UtcNow);
+                var (placed, problem) = await new TicketCheckout(_context, _pinger).PlaceAsync(request.UserId, DateTime.UtcNow);
                 if (problem != null) return StatusCode(problem.Status, new { message = problem.Message });
                 return Ok(new { OrderId = placed!.Order.Id, OrderNumber = placed.Order.OrderNumber, TotalCents = placed.Order.TotalCents, Status = placed.Order.Status, TicketCount = placed.TicketCount });
             }

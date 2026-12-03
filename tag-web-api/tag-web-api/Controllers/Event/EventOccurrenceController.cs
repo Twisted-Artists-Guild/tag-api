@@ -20,11 +20,13 @@ namespace TAGWEBAPI.Controllers
     {
         private readonly TAGDBContext _context;
         private readonly ILogger<EventOccurrenceController>? _logger;
+        private readonly NotificationPinger? _pinger;
 
-        public EventOccurrenceController(TAGDBContext context, ILogger<EventOccurrenceController>? logger = null)
+        public EventOccurrenceController(TAGDBContext context, ILogger<EventOccurrenceController>? logger = null, NotificationPinger? pinger = null)
         {
             _context = context;
             _logger = logger;
+            _pinger = pinger;
         }
 
         [HttpGet("occurrences")]
@@ -135,6 +137,7 @@ namespace TAGWEBAPI.Controllers
             occurrence.IsModified = true;
             await _context.SaveChangesAsync();
             await WriteAuditAsync("Event date cancelled", "occurrence-cancel", $"eventId={eventId};occurrenceId={occurrenceId}");
+            await new EventNotifier(_context, _pinger).CancelledDateAsync(eventId, occurrenceId);
             return Ok(Map(occurrence));
         }
 

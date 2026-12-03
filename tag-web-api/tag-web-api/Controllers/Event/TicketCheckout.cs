@@ -19,11 +19,13 @@ namespace TAGWEBAPI.Controllers
     {
         private readonly TAGDBContext _context;
         private readonly TicketInventory _inventory;
+        private readonly NotificationPinger? _pinger;
 
-        public TicketCheckout(TAGDBContext context)
+        public TicketCheckout(TAGDBContext context, NotificationPinger? pinger = null)
         {
             _context = context;
             _inventory = new TicketInventory(context);
+            _pinger = pinger;
         }
 
         /// <summary>True when the cart has any ticket line.</summary>
@@ -67,7 +69,7 @@ namespace TAGWEBAPI.Controllers
             var buyer = await _context.NextAuthUsers.AsNoTracking().FirstOrDefaultAsync(u => u.Id == userId).ConfigureAwait(false);
             var lockIds = await _inventory.EventIdsToLockAsync(userId, contexts).ConfigureAwait(false);
 
-            return await _inventory.RunLockedAsync(lockIds, async () =>
+            var placed = await _inventory.RunLockedAsync(lockIds, async () =>
             {
                 var sold = await _inventory.SellAsync(userId, contexts, lockIds, now).ConfigureAwait(false);
                 if (sold != null)
@@ -147,6 +149,35 @@ namespace TAGWEBAPI.Controllers
                 await _context.SaveChangesAsync().ConfigureAwait(false);
                 return ((TicketOrderResult?)new TicketOrderResult(order, ticketCount), (TicketProblem?)null);
             }).ConfigureAwait(false);
+
+            // Tell the buyer once the order is safely saved. A failure here never undoes the purchase.
+            if (placed.Item1 != null)
+            {
+                await NotifyPurchasedAsync(userId, placed.Item1.Order).ConfigureAwait(false);
+            }
+
+            return placed;
+        }
+
+        private async Task NotifyPurchasedAsync(int userId, Order order)
+        {
+            try
+            {
+                var itemIds = order.Items.Select(i => i.Id).ToList();
+                var tickets = await _context.EventTickets.AsNoTracking()
+                    .Where(t => t.OrderItemID != null && itemIds.Contains(t.OrderItemID.Value))
+                    .Select(t => new { t.EventTicketID, t.EventID, t.OccurrenceID })
+                    .ToListAsync().ConfigureAwait(false);
+                var notifier = new EventNotifier(_context, _pinger);
+                foreach (var group in tickets.GroupBy(t => (t.EventID, t.OccurrenceID)))
+                {
+                    await notifier.PurchasedAsync(userId, order.Id, group.Key.EventID, group.Key.OccurrenceID, group.Select(t => t.EventTicketID).OrderBy(i => i).ToList()).ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+                // The tickets are issued; the notification is a courtesy.
+            }
         }
 
         // 128 random bits as hex: unique and not guessable.

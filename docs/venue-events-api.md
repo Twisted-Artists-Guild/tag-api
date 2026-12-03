@@ -254,6 +254,38 @@ optional; the device text is trimmed and kept to 200 characters).
 | `POST /api/event/{id}/check-ins` | Check-in role and above | Scans one code, see above |
 | `GET /api/event/{id}/check-ins/summary?occurrenceId=` | Check-in role and above | `total` valid tickets (Active or Used), `checkedIn`, and the 20 latest scans |
 
+## Notifications and reminders (story #427)
+
+People are told about events in the site's notification list (the bell in the header, and `/notifications`). Notifications are stored in
+`UserNotifications` and are plain text; links are always paths on this site, plus a Google Maps search link for directions.
+
+| When | Who gets it | Details |
+| --- | --- | --- |
+| Tickets bought | The buyer | One per event date in the order, with a link to their first ticket |
+| Event published | The people who run the event or its venue (owners, hosts, the venue's owners), except who published it | Once per person per event, even if it is unpublished and published again |
+| Name, date or time zone of a **published** event changed | Holders of a valid ticket | Edits within 30 minutes are folded into the one unread update instead of piling up |
+| Event cancelled / one date cancelled | Holders of a valid ticket (for that date) | Says the ticket no longer gets them in and to ask the organizer about a refund. **Refunds are not automatic** |
+| **Reminders** 24 hours, 2 hours and 30 minutes before the start | Holders of a valid ticket | High priority, **pinned until the event ends**, with the date, venue, how many tickets, a link straight to their ticket (`/tickets/{id}`, which shows the QR code) and a directions link |
+
+How the reminder job works: `ReminderService` runs every minute (`Reminders:IntervalSeconds`, 10 to 3600; `Reminders:Enabled=false` turns it
+off) and creates every reminder that is due. A reminder is due once its lead time has passed and the event has not started, and it is
+skipped if the person only got their ticket after that moment (nobody needs "starts in 24 hours" a minute after buying). If the job was
+down, only the one reminder that still makes sense is sent late. Each reminder has a unique key (`reminder:{user}:{event}:{date}:{kind}`),
+so it is made once even if several servers run the job. Event times use the event's time zone; **without one they are taken as UTC**, so
+set a time zone on events that sell tickets. A notification never makes the purchase, cancel or edit that caused it fail.
+
+The live update: after saving, the API sends a bare `NotificationSummaryUpdated { type: "events" }` to the user's SignalR group so the header
+reloads. It carries no content (anyone can join a group today, see the note below); the content is fetched with the user's own sign-in.
+
+| Method and path | Who | Notes |
+| --- | --- | --- |
+| `GET /api/notifications?unreadOnly=&limit=` | Signed in | The caller's notifications, **pinned first**, then newest (limit 1 to 50, default 20), with `unreadCount` |
+| `POST /api/notifications/{id}/read` | The owner | 204; someone else's is 404 |
+| `POST /api/notifications/read-all` | Signed in | Marks up to 500 unread notifications read |
+
+Not done here: reminder **emails** (the API has no email sender yet; the confirmation email in #425 is sent by the web app) and device push.
+
+
 ## Database
 
 Run `sql_scripts/332_venue_hosted_events.sql` before deploying the API. It makes `Events.ArtistID` optional and adds an index on
@@ -282,3 +314,7 @@ before, and makes it unique. Safe to run again.
 
 Run `sql_scripts/426_check_ins.sql` (story #426, after 425) to create `CheckIns`. The unique index on `EventTicketID` is what makes a ticket
 admit only once. Safe to run again.
+
+Run `sql_scripts/427_user_notifications.sql` (story #427, after 426) to create `UserNotifications`. Its unique `DedupeKey` is what keeps a
+reminder from being made twice. Safe to run again.
+
