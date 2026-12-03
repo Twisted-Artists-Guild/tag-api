@@ -285,6 +285,19 @@ reloads. It carries no content (anyone can join a group today, see the note belo
 
 Not done here: reminder **emails** (the API has no email sender yet; the confirmation email in #425 is sent by the web app) and device push.
 
+## Finding events (story #428)
+
+Public and unauthenticated. Only **published** events at **public, unblocked** venues are returned; drafts, cancelled events and events of hidden venues never appear.
+
+| Method and path | Notes |
+| --- | --- |
+| `GET /api/event/discover` | One row per event, at its **next upcoming date** (a recurring event shows its next live occurrence and `dateCount`). Filters: `q` (title or venue name), `categoryId`, `venueId`, `artistId`, `state`, `city`, `free` (true/false), `minPrice`, `maxPrice` (dollars), `from`, `to`. Paging: `page`, `pageSize` (1 to 50, default 12). Returns `{ total, page, pageSize, items }` ordered by next start |
+| `GET /api/event/calendar?from&to` | One row per live date in the range (cancelled occurrences are left out). The range must be positive and at most 62 days; at most 500 rows. Same filters except price |
+| `GET /api/search/event?q=` | Existing text search; the website now links its results to `/events/<path>` |
+
+The price shown is the lowest **public** ticket type price, or `Events.Cost` when the event has no ticket types. Event times are compared as instants
+(the event's time zone is applied). The list loads at most 1000 matching events and pages them in memory, which is fine for the soft launch; move
+the paging into SQL if the catalogue grows.
 
 ## Database
 
