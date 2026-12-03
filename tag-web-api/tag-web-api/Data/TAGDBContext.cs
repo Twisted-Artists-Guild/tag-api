@@ -58,6 +58,7 @@ namespace TAGWEBAPI.Data
 
         public DbSet<UserNotification> UserNotifications { get; set; }
 
+
         public DbSet<EventCategory> EventCategories { get; set; }
 
         public DbSet<ExternalLink> ExternalLinks { get; set; }
@@ -238,6 +239,7 @@ namespace TAGWEBAPI.Data
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketHoldConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventCheckInConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.UserNotificationConfiguration());
+
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.StaffConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.StaffRoleConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.TicketConfiguration());

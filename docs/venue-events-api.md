@@ -285,6 +285,7 @@ reloads. It carries no content (anyone can join a group today, see the note belo
 
 Not done here: reminder **emails** (the API has no email sender yet; the confirmation email in #425 is sent by the web app) and device push.
 
+
 ## Database
 
 Run `sql_scripts/332_venue_hosted_events.sql` before deploying the API. It makes `Events.ArtistID` optional and adds an index on
@@ -316,3 +317,4 @@ admit only once. Safe to run again.
 
 Run `sql_scripts/427_user_notifications.sql` (story #427, after 426) to create `UserNotifications`. Its unique `DedupeKey` is what keeps a
 reminder from being made twice. Safe to run again.
+
