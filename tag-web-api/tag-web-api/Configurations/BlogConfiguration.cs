@@ -28,6 +28,7 @@ public class BlogConfiguration : IEntityTypeConfiguration<Blog>
             .HasDefaultValueSql("CURRENT_TIMESTAMP");
 
         builder.Property(b => b.Modified)
+            .IsConcurrencyToken()
             .IsRequired(false)
             .ValueGeneratedOnAddOrUpdate()
             .HasDefaultValueSql("CURRENT_TIMESTAMP")

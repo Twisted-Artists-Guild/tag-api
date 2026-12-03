@@ -146,6 +146,14 @@ public class NewsController(INewsService service, ILogger<NewsController> logger
     public async Task<ActionResult<NewsStoryResponse>> Update(int id, UpdateNewsRequest request, CancellationToken cancellationToken) =>
         await ExecuteAsync(() => service.UpdateAsync(User, id, request, cancellationToken));
 
+    /// <summary>Corrects a published or archived article with news:update permission.</summary>
+    [HttpPut("{id:int:min(1)}/revision")]
+    [ProducesResponseType<NewsStoryResponse>(StatusCodes.Status200OK)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<NewsStoryResponse>> Revise(int id, UpdateNewsRequest request, CancellationToken cancellationToken) =>
+        await ExecuteAsync(() => service.ReviseAsync(User, id, request, cancellationToken));
+
     /// <summary>Replaces cover, profile and ordered gallery media under the same editing permissions.</summary>
     [HttpPut("{id:int:min(1)}/media")]
     public async Task<ActionResult<NewsStoryResponse>> UpdateMedia(int id, UpdateNewsMediaRequest request, CancellationToken cancellationToken) =>

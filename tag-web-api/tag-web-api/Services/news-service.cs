@@ -21,6 +21,7 @@ public interface INewsService
     Task<NewsStoryResponse> GetWorkspaceAsync(ClaimsPrincipal user, int id, CancellationToken cancellationToken);
     Task<NewsStoryResponse> CreateAsync(ClaimsPrincipal user, CreateNewsRequest request, CancellationToken cancellationToken);
     Task<NewsStoryResponse> UpdateAsync(ClaimsPrincipal user, int id, UpdateNewsRequest request, CancellationToken cancellationToken);
+    Task<NewsStoryResponse> ReviseAsync(ClaimsPrincipal user, int id, UpdateNewsRequest request, CancellationToken cancellationToken);
     Task<NewsStoryResponse> UpdateMediaAsync(ClaimsPrincipal user, int id, UpdateNewsMediaRequest request, CancellationToken cancellationToken);
     Task<NewsStoryResponse> ChangeStatusAsync(ClaimsPrincipal user, int id, ChangeNewsStatusRequest request, CancellationToken cancellationToken);
     Task<NewsAccessResponse> AccessAsync(ClaimsPrincipal user, CancellationToken cancellationToken);
@@ -136,13 +137,26 @@ public sealed class NewsService(TAGDBContext context) : INewsService
         return await DetailAsync(story, cancellationToken);
     }
 
-    public async Task<NewsStoryResponse> UpdateAsync(ClaimsPrincipal user, int id, UpdateNewsRequest request, CancellationToken cancellationToken)
+    public Task<NewsStoryResponse> UpdateAsync(ClaimsPrincipal user, int id, UpdateNewsRequest request, CancellationToken cancellationToken) =>
+        SaveContentAsync(user, id, request, false, cancellationToken);
+
+    public Task<NewsStoryResponse> ReviseAsync(ClaimsPrincipal user, int id, UpdateNewsRequest request, CancellationToken cancellationToken) =>
+        SaveContentAsync(user, id, request, true, cancellationToken);
+
+    private async Task<NewsStoryResponse> SaveContentAsync(ClaimsPrincipal user, int id, UpdateNewsRequest request, bool revision, CancellationToken cancellationToken)
     {
         var actor = await ActorAsync(user, cancellationToken);
         var story = await FindAsync(id, cancellationToken);
-        RequireEditable(story, actor);
+        var isPublic = story.Status is NewsStatus.Published or NewsStatus.Archived;
+        if (revision)
+        {
+            if (!isPublic) throw Error(409, "Only public stories can receive a published revision.");
+            Require(actor.CanEdit);
+        }
+        else RequireEditable(story, actor);
         ValidateRevision(story, request.Revision);
-        await CreditEditAsync(story, actor.Id, request.Editor, cancellationToken);
+        if (isPublic) await SetEditorAsync(story, actor.Id, request.Editor, cancellationToken);
+        else await CreditEditAsync(story, actor.Id, request.Editor, cancellationToken);
         SetContent(story, request.Title, request.Byline, request.Body);
         Touch(story);
         await SaveAsync(cancellationToken);

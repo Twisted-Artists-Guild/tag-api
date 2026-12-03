@@ -52,6 +52,7 @@ public sealed record UpdateNewsRequest
     public required int Revision { get; init; }
 
     public NewsIdentityRequest? Editor { get; init; }
+
 }
 
 /// <summary>Requests a permitted workflow transition; editor attribution is required on publication.</summary>
@@ -64,6 +65,7 @@ public sealed record ChangeNewsStatusRequest
     public required int Revision { get; init; }
 
     public NewsIdentityRequest? Editor { get; init; }
+
 }
 
 /// <summary>A public contributor credit without private user data.</summary>
