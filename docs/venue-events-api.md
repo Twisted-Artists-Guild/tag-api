@@ -285,6 +285,24 @@ reloads. It carries no content (anyone can join a group today, see the note belo
 
 Not done here: reminder **emails** (the API has no email sender yet; the confirmation email in #425 is sent by the web app) and device push.
 
+## Attendance and sales analytics (story #429)
+
+`GET /api/event/{eventId}/analytics?occurrenceId=` (signed in; **Admin role and above**: owners, admins and staff). Read-only checks of the
+event's own tickets, check-ins and transactions, computed on request. Someone with no access to the event gets 404; a check-in or read-only
+role gets 403, because revenue is private. An unknown `occurrenceId` is 404.
+
+| Field | Meaning |
+| --- | --- |
+| `capacity`, `remaining` | Sum over the (live) dates of the date's capacity override, else the event's `MaxOccupancy`. `null` when any date has no capacity set |
+| `sold` | Active + Used tickets (refunded and cancelled are counted separately) |
+| `redeemed`, `attendanceRate` | Used tickets, and redeemed / sold |
+| `noShows`, `noShowRate` | Active tickets whose date has **ended**, and that over all tickets of ended dates (null until a date has ended) |
+| `repeatAttendees` | Buyers of this event who have a used ticket for a different event (a count only, no identities) |
+| `revenue` | Gross from ticket prices; platform fee, processor fee, net and refunds from `EventTicketTransactions` |
+| `byTier`, `byDate`, `salesOverTime`, `checkInActivity` | Per ticket type, per date, tickets per day, and check-ins per UTC hour |
+
+The portal event page shows this as the "Attendance and sales" panel.
+
 ## Finding events (story #428)
 
 Public and unauthenticated. Only **published** events at **public, unblocked** venues are returned; drafts, cancelled events and events of hidden venues never appear.
