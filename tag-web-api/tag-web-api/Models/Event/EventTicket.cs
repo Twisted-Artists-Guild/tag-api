@@ -143,4 +143,32 @@ public static class TicketPricing
 
     public static int NetCents(int grossCents, int processorFeeCents = 0) =>
         Math.Max(grossCents - PlatformFeeCents(grossCents) - processorFeeCents, 0);
+
+    /// <summary>Splits the processor's fee for a whole payment across its lines in proportion to each line's gross (largest remainder, so the parts add up exactly).</summary>
+    public static int[] AllocateProcessorFee(int feeCents, IReadOnlyList<int> grossCents)
+    {
+        var parts = new int[grossCents.Count];
+        var total = grossCents.Sum(g => (long)g);
+        if (feeCents <= 0 || total <= 0)
+        {
+            return parts;
+        }
+
+        var remainders = new (long Remainder, int Index)[parts.Length];
+        var given = 0;
+        for (var i = 0; i < parts.Length; i++)
+        {
+            var exact = (long)feeCents * grossCents[i];
+            parts[i] = (int)(exact / total);
+            remainders[i] = (exact % total, i);
+            given += parts[i];
+        }
+
+        foreach (var (_, index) in remainders.OrderByDescending(r => r.Remainder).ThenBy(r => r.Index).Take(feeCents - given))
+        {
+            parts[index]++;
+        }
+
+        return parts;
+    }
 }

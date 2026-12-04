@@ -158,6 +158,7 @@ builder.Services.AddHttpClient<IModernTreasuryLedgerService, ModernTreasuryLedge
 Console.WriteLine(textprefix + "Modern Treasury ledger service configured.");
 
 builder.Services.AddSingleton<PricingCalculatorService>();
+builder.Services.AddHttpClient<TAGWEBAPI.Integrations.Payments.IPaymentGateway, TAGWEBAPI.Integrations.Payments.StripePaymentGateway>();
 builder.Services.Configure<TicketQrOptions>(builder.Configuration.GetSection(TicketQrOptions.SectionName));
 builder.Services.AddSingleton<TicketQrSigner>();
 builder.Services.AddSingleton(TimeProvider.System);

@@ -160,13 +160,13 @@ public class EventTicketPurchaseTests
     }
 
     [Fact]
-    public async Task PaidTickets_AreRefusedUntilThereIsASecureCheckout()
+    public async Task PaidTickets_CanBeAddedToTheCart_ButNeedAVerifiedPaymentToBePlaced()
     {
-        var s = await SeedAsync(nameof(PaidTickets_AreRefusedUntilThereIsASecureCheckout), price: 1500);
+        var s = await SeedAsync(nameof(PaidTickets_CanBeAddedToTheCart_ButNeedAVerifiedPaymentToBePlaced), price: 1500);
 
-        Assert.Equal(409, await AddAsync(s, BuyerA, 1));
-        await using var context = new TAGDBContext(s.Options);
-        Assert.Empty(await context.CartItems.ToListAsync());
+        Assert.Equal(200, await AddAsync(s, BuyerA, 1));
+        Assert.Equal(402, (await PlaceAsync(s, BuyerA)).Status);
+        Assert.Empty(await IssuedAsync(s));
     }
 
     [Theory]
@@ -486,9 +486,9 @@ public class EventTicketPurchaseTests
     }
 
     [Fact]
-    public async Task APaidTicketThatSlippedIntoACart_IsStillRefusedAtCheckout()
+    public async Task APaidTicket_CannotBePlacedWithoutAPayment()
     {
-        var s = await SeedAsync(nameof(APaidTicketThatSlippedIntoACart_IsStillRefusedAtCheckout));
+        var s = await SeedAsync(nameof(APaidTicket_CannotBePlacedWithoutAPayment));
         await AddAsync(s, BuyerA, 1);
         await using (var context = new TAGDBContext(s.Options))
         {
@@ -496,8 +496,8 @@ public class EventTicketPurchaseTests
             await context.SaveChangesAsync();
         }
 
-        Assert.Equal(409, await StartAsync(s, BuyerA));
-        Assert.Equal(409, (await PlaceAsync(s, BuyerA)).Status);
+        Assert.Equal(200, await StartAsync(s, BuyerA));
+        Assert.Equal(402, (await PlaceAsync(s, BuyerA)).Status);
         Assert.Empty(await IssuedAsync(s));
     }
 

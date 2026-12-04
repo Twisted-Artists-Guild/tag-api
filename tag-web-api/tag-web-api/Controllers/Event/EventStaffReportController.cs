@@ -21,11 +21,32 @@ namespace TAGWEBAPI.Controllers
 
         private readonly TAGDBContext _context;
         private readonly TimeProvider _time;
+        private readonly TAGWEBAPI.Integrations.ModernTreasury.IModernTreasuryLedgerService? _ledger;
 
-        public EventStaffReportController(TAGDBContext context, TimeProvider? time = null)
+        public EventStaffReportController(TAGDBContext context, TimeProvider? time = null, TAGWEBAPI.Integrations.ModernTreasury.IModernTreasuryLedgerService? ledger = null)
         {
             _context = context;
             _time = time ?? TimeProvider.System;
+            _ledger = ledger;
+        }
+
+        /// <summary>Tries again to post the ticket payments whose ledger entry failed (at most 20 at a time). Staff only.</summary>
+        [HttpPost("retry-ledger")]
+        public async Task<IActionResult> RetryLedger(CancellationToken cancellationToken = default)
+        {
+            var userId = VenueAccess.GetUserId(User);
+            if (userId == null) return Unauthorized();
+            if (!await VenueAccess.IsStaffAsync(_context, userId.Value)) return Forbid();
+
+            var ids = await _context.TicketPayments.AsNoTracking().Where(p => p.LedgerStatus == LedgerPostStatus.Failed)
+                .OrderBy(p => p.TicketPaymentID).Select(p => p.TicketPaymentID).Take(20).ToListAsync(cancellationToken);
+            var posted = 0;
+            foreach (var id in ids)
+            {
+                if (await new TicketCheckout(_context, null, null, _ledger).PostLedgerAsync(id, cancellationToken)) posted++;
+            }
+
+            return Ok(new { tried = ids.Count, posted, stillFailed = ids.Count - posted });
         }
 
         [HttpGet]
@@ -101,6 +122,11 @@ namespace TAGWEBAPI.Controllers
                     balanced = ticketsGross == transactionsGross && tickets.Count == transactions.Sum(t => (long)t.Quantity),
                 },
                 topEvents = top,
+                ledger = new
+                {
+                    failed = await _context.TicketPayments.CountAsync(p => p.LedgerStatus == LedgerPostStatus.Failed, cancellationToken),
+                    pending = await _context.TicketPayments.CountAsync(p => p.LedgerStatus == LedgerPostStatus.Pending, cancellationToken),
+                },
             });
         }
     }

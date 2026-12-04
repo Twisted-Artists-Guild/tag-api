@@ -166,8 +166,7 @@ Tickets go through the same cart as merchandise, with these rules:
 - A ticket can be added only if the event is published at a public venue, the tier is `Public`, on sale (tier and event windows), the
   date exists and hasn't been cancelled or finished, and the quantity is within `maxPerOrder` (counting what is already in the cart).
   A recurring event needs a date; a one-time event refuses one.
-- **Only free tickets can be bought for now.** Paid tickets are refused (409) until the secure paid checkout (#440): today's checkout
-  trusts the prices the browser sends and does not verify the Stripe payment.
+- **Paid tickets** are paid for first (story #440, see below). A free cart needs no payment.
 - **No overselling.** Sold and held tickets are counted per ticket type **and per date** (`EventTicketInventory`). Every change runs
   under a per-event database lock, so two buyers can't both take the last ticket. A date can also have a smaller capacity
   (`capacityOverride`, #422) shared by all its ticket types.
@@ -187,12 +186,42 @@ Tickets go through the same cart as merchandise, with these rules:
 | `POST /api/cart/checkout/start` | Signed in | Reserves the tickets for 15 minutes. 409 with a reason if there are not enough |
 | `DELETE /api/cart/checkout/hold` | Signed in | Gives the tickets back |
 | `GET /api/event/{id}/tickets?occurrenceId=` | Check-in staff and above | The issued tickets (at most 500) and the total |
-| `POST /api/event/{id}/tickets/{ticketId}/cancel` | Admin and above | Marks the ticket `Refunded` (paid) or `Cancelled` (free), puts the seat back on sale and records the refunded amount. Used or already cancelled tickets return 409. **The money is refunded by hand in Stripe for now** (`refundDueCents` says how much) |
+| `POST /api/event/{id}/tickets/{ticketId}/cancel` | Admin and above | Marks the ticket `Refunded` (paid) or `Cancelled` (free), puts the seat back on sale and records the refunded amount. A paid ticket bought online is **refunded through Stripe first** (`refunded`, `refundedCents`); if Stripe fails the ticket is untouched (502) and the cancel can be retried. Used or already cancelled tickets return 409 |
 
 **Cart and order endpoints now need sign-in.** Every `/api/cart` and `/api/order` endpoint takes the user from the token. A user id sent
 in the request is only accepted when it is the signed-in user (otherwise 403). Buyer orders are visible to the buyer and staff; an
-artist's orders (and shipping them) to that artist's users and staff. Merchandise checkout still trusts the client's payment intent;
-that is tracked in #440.
+artist's orders (and shipping them) to that artist's users and staff. **Merchandise checkout still trusts the client's payment intent and
+prices** (only the ticket checkout is verified, below); that is a separate follow-up. A failed merchandise ledger posting is now written to the
+log as a critical entry (`scope=ledger`) instead of only the console.
+
+## Secure paid ticket checkout (story #440)
+
+Run `sql_scripts/440_ticket_payments.sql` first (the `TicketPayments` table). Settings (user secrets or environment, **never committed**):
+`Stripe:SecretKey` and `Stripe:WebhookSecret`. The API talks to Stripe's REST API directly through `IPaymentGateway`
+(`Integrations/Payments`), so there is no new package to audit; tests use a fake gateway.
+
+1. The buyer holds the tickets (`POST /api/cart/checkout/start`; paid tickets are now allowed).
+2. `POST /api/cart/tickets/payment` (signed in) prices the cart **from the database**, requires a live hold for it, creates the Stripe
+   PaymentIntent (metadata: the buyer) and saves a `TicketPayments` row with that amount. Returns `{ paymentIntentId, clientSecret, amountCents }`.
+   Free carts get 400; no Stripe settings gives 503.
+3. The browser confirms the card with Stripe, then calls `POST /api/order/place-order` with `paymentIntentId`.
+4. The server issues tickets **only if** the payment is known and belongs to the buyer, was not used before, Stripe says it `succeeded`
+   with the same amount, currency and buyer, and the cart still costs what was paid. Otherwise: 402 (not paid / no payment), 404
+   (unknown or someone else's), 409 (reused, mismatch, cart changed). If the cart changed or the seats are gone after paying, the payment is
+   **refunded automatically** (`TicketPayments.Status = Refunded`).
+5. Backup: Stripe's `payment_intent.succeeded` webhook to `POST /api/webhooks/stripe/tickets` (signature checked, 5 minute limit) runs the
+   same checks and places the order if the browser never came back. Add that URL as a webhook endpoint in Stripe and put its signing
+   secret in `Stripe:WebhookSecret`.
+
+**Fees.** Per line: platform fee 6.5% of gross, the processor fee (Stripe's real fee from the charge's balance transaction, split across lines
+by gross), and `NetCents = gross - platform fee - processor fee`, so the platform fee comes out of the organizer's proceeds.
+
+**Ledger.** After the order is saved, one Modern Treasury entry is posted per settling owner: the artist (`artist`, the artist id), or for a
+venue-hosted event the venue (`vendor`, `venue_<id>`). The result is kept on the payment (`LedgerStatus`: Posted, or Failed with `LedgerError`),
+never swallowed. Staff see failures on the staff event report and can retry with `POST /api/staff/event-report/retry-ledger`.
+
+Not done: posting refunds back to the ledger, refunding paid tickets automatically when an organizer cancels a whole event, and verifying
+merchandise payments.
 
 ## Ticket identifier, signed QR code and My Tickets (story #425)
 
@@ -291,7 +320,7 @@ Not done here: reminder **emails** (the API has no email sender yet; the confirm
 most 366 days. It returns events by status, tickets issued in the range (active, used, refunded, cancelled, free, paid), check-in scans,
 revenue (gross, platform fee, processor fee, net to organizers, refunded, from `EventTicketTransactions`), the top 10 events by tickets, and a
 **reconciliation**: ticket count and gross from the tickets themselves against the transaction ledger. `balanced` is false when they differ.
-Paid checkout and the venue ledger arrive with #440; until then the ledger only holds free-ticket rows.
+Paid tickets post to the ledger as described under #440; the reconciliation compares tickets with the `EventTicketTransactions` rows, and the report also shows how many ticket payments failed to post to the Modern Treasury ledger (with a retry button).
 
 ## Attendance and sales analytics (story #429)
 
