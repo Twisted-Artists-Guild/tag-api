@@ -285,6 +285,14 @@ reloads. It carries no content (anyone can join a group today, see the note belo
 
 Not done here: reminder **emails** (the API has no email sender yet; the confirmation email in #425 is sent by the web app) and device push.
 
+## Staff event report (story #430)
+
+`GET /api/staff/event-report?from&to` (signed in, **staff only**; everyone else gets 403). The range defaults to the last 30 days and can be at
+most 366 days. It returns events by status, tickets issued in the range (active, used, refunded, cancelled, free, paid), check-in scans,
+revenue (gross, platform fee, processor fee, net to organizers, refunded, from `EventTicketTransactions`), the top 10 events by tickets, and a
+**reconciliation**: ticket count and gross from the tickets themselves against the transaction ledger. `balanced` is false when they differ.
+Paid checkout and the venue ledger arrive with #440; until then the ledger only holds free-ticket rows.
+
 ## Attendance and sales analytics (story #429)
 
 `GET /api/event/{eventId}/analytics?occurrenceId=` (signed in; **Admin role and above**: owners, admins and staff). Read-only checks of the
