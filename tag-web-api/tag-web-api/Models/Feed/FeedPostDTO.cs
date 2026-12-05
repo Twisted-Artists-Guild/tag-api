@@ -4,6 +4,49 @@
 
 namespace TAGWEBAPI.Models;
 
+/// <summary>Shares a saved, public article to the authenticated author's or editor's own feed.</summary>
+public sealed record ShareArticleRequest
+{
+    [System.ComponentModel.DataAnnotations.Required]
+    [System.ComponentModel.DataAnnotations.RegularExpression("^(News|Blog)$")]
+    public required string EntityType { get; init; }
+
+    [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)]
+    public required int EntityID { get; init; }
+
+    [System.ComponentModel.DataAnnotations.Required, System.ComponentModel.DataAnnotations.StringLength(5000)]
+    public required string Body { get; init; }
+}
+
+/// <summary>Saves blog content and optionally changes publication status.</summary>
+public sealed record UpdateBlogRequest
+{
+    public int BlogID { get; init; }
+
+    [System.ComponentModel.DataAnnotations.Required]
+    public required string Path { get; init; }
+
+    [System.ComponentModel.DataAnnotations.Required]
+    public required string Title { get; init; }
+
+    [System.ComponentModel.DataAnnotations.Required]
+    public required string Byline { get; init; }
+
+    [System.ComponentModel.DataAnnotations.Required]
+    public required string Body { get; init; }
+
+    [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)]
+    public int? CoverPicID { get; init; }
+
+    [System.ComponentModel.DataAnnotations.Range(1, int.MaxValue)]
+    public int? GalleryID { get; init; }
+
+    public BlogStatus? StatusID { get; init; }
+
+    public DateTime? Modified { get; init; }
+
+}
+
 public class CreateFeedPostDTO
 {
     public string? AuthorEntityType { get; set; }

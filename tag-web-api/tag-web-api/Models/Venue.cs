@@ -20,10 +20,10 @@ public class Venue
     public int AddressID { get; set; }
 
     [ForeignKey("ExternalLink")]
-    public int ExternalLinkID { get; set; }
+    public int? ExternalLinkID { get; set; }
 
     [ForeignKey("PhoneContact")]
-    public int PhoneContactID { get; set; }
+    public int? PhoneContactID { get; set; }
 
     [ForeignKey("Picture")]
     public int? LogoPicID { get; set; }
@@ -34,7 +34,7 @@ public class Venue
 
     // Navigation properties
     public virtual Address Address { get; set; }
-    public virtual ExternalLink ExternalLink { get; set; }
-    public virtual PhoneContact PhoneContact { get; set; }
+    public virtual ExternalLink? ExternalLink { get; set; }
+    public virtual PhoneContact? PhoneContact { get; set; }
     public virtual Picture? LogoPic { get; set; }
 }
