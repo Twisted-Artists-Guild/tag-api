@@ -1,7 +1,50 @@
 # Venue events API
 
 Story #332. A venue can host events, and the people who run a venue manage them from the venue portal. This page covers who can
-do what, the event lifecycle, and the endpoints.
+do what, the event lifecycle, and the endpoints. Later stories (#420 to #440, parent #411) added hosts and roles, recurring dates, ticket types,
+buying, signed QR tickets, check-in, notifications, discovery, analytics, staff reporting and paid checkout; each has its own section below.
+
+## Events feature at a glance (#411)
+
+| Area | Where it is described | Main code |
+| --- | --- | --- |
+| Event model, time zone, sales window, check-in window (#420) | Endpoints, Lifecycle | `Models/Event/Event.cs`, `EventController` |
+| Hosts and roles: Owner, Admin, Staff, CheckIn, ReadOnly (#421) | Who manages an event | `EventAccess`, `EventHostController` |
+| Recurring events and dates (#422) | Recurring events | `RecurrenceEngine`, `EventOccurrenceController` |
+| Ticket types and capacity (#423) | Ticket types and capacity | `EventTicketTypeController`, `TicketCapacity` |
+| Buying through the cart, holds, no overselling (#424) | Buying tickets through the cart | `TicketCartController`, `TicketInventory`, `TicketCheckout` |
+| Signed QR ticket, My Tickets, email (#425) | Ticket identifier, signed QR code | `TicketQrSigner`, `MyTicketsController` |
+| Check-in at the door (#426) | Checking tickets in | `CheckInController` |
+| Notifications and reminders (#427) | Notifications and reminders | `EventNotifier`, `ReminderService` |
+| Discovery list and calendar (#428) | Finding events | `EventDiscoveryController` |
+| Organizer analytics (#429) | Attendance and sales analytics | `EventAnalyticsController` |
+| Staff report (#430) | Staff event report | `EventStaffReportController` |
+| Secure paid checkout, refunds, fees, ledger (#440) | Secure paid ticket checkout | `TicketPaymentController`, `IPaymentGateway` |
+
+## Definition of Done (#411): where each item is met
+
+Checked by the automated tests (xUnit, `tests/20_` to `tests/31_`; node:test for the website) and by the manual walkthrough at the end of this page.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| One-time events can be created | Done for **venue-hosted** events (portal). Artist-owned events can be managed and have all the features, but the old generic artist create/edit pages (`/events/create`, `/events/update`) are still the broken legacy ones | `VenueEventForm`; API create works for artist or venue |
+| Recurring events; rules generate dates correctly | Done | `RecurrenceEngine` tests (#422) |
+| Owners edit details; ownership and permissions enforced | Done | role tests (#421), `EventAccess` used by every endpoint |
+| Multiple and custom ticket tiers | Done | #423 tests |
+| Capacity limits prevent overselling | Done | per-event database lock, `EventTicketInventory`; verified on PostgreSQL during #424 |
+| RSVPs and purchases create unique ticket records | Done | #424 and #440 tests |
+| Unique identifier, QR generated and validated; no double scan; permissions; scan window | Done | #425 and #426 tests |
+| Confirmation email; tickets in the app; reminders at 24 h, 2 h and 30 min that link to the ticket | Done. Reminders are **in-app** (bell and `/notifications`); reminder **emails** are not sent (the API has no email sender) | #425 and #427 tests |
+| Sales, revenue, attendance and check-in reporting | Done | #429 and #430 tests |
+| PostgreSQL schema deployed | Numbered scripts (below), run by hand | `sql_scripts/420` to `427`, `440` |
+| **EF Core migrations** | **Not used, by decision.** This repository has no EF migrations; schema changes are idempotent SQL scripts | `sql_scripts/` |
+| Payment abstraction layer | Done | `IPaymentGateway` (Stripe, and a fake in tests) |
+| API endpoints documented | Done | this page |
+| End-to-end testing | Automated tests plus the manual walkthrough below. The API could not be started on the development machine (Windows Application Control), so the walkthrough must be run against a deployed or local API before launch | below |
+
+Known gaps, none blocking the soft launch: reminder emails; merchandise checkout still trusts the client payment (separate from tickets);
+posting refunds back to the ledger; automatic refunds when a whole event is cancelled; event images on the discovery cards; a sales
+trendline chart (the sales-over-time numbers are there).
 
 ## Who manages an event
 
@@ -385,4 +428,25 @@ admit only once. Safe to run again.
 
 Run `sql_scripts/427_user_notifications.sql` (story #427, after 426) to create `UserNotifications`. Its unique `DedupeKey` is what keeps a
 reminder from being made twice. Safe to run again.
+
+**Deploy order.** Run these in order, once, against the right database (`SELECT current_database(), inet_server_addr();` first), then deploy the API:
+`332`, `420`, `421`, `422`, `423`, `424`, `425`, `426`, `427`, `440`. All are idempotent. Settings the API needs: `TicketQr:ActiveKeyId` and its
+key (`TicketQr:Keys:<id>`), `Stripe:SecretKey`, `Stripe:WebhookSecret`; optional `Reminders:Enabled` and `Reminders:IntervalSeconds`. The website needs
+`STRIPE_PUBLIC_KEY` and the Azure email settings (see its `docs/env.md`). Add the Stripe webhook endpoint
+`https://<api-host>/api/webhooks/stripe/tickets` (event `payment_intent.succeeded`).
+
+## End-to-end walkthrough
+
+Use two accounts: an organizer (venue owner or staff) and a buyer, plus Stripe test mode. Optional sample data: `424_sample_events.sql`.
+
+1. **Create.** Organizer: portal, venue, new event; fill it in; add a weekly schedule (Schedule panel) and check the dates; add a free and a paid ticket type with a capacity; publish.
+2. **Roles.** Add a second user as Check-in in the Hosts panel. They can open the scanner but not edit; a stranger sees nothing.
+3. **Discover.** `/events` filters, `/events/calendar`, the artist profile and venue page all list the event; the event page opens at `/events/<path>`.
+4. **Free ticket.** Buyer: choose a date and quantity, add to cart, `/checkout/tickets`, get the tickets. Email arrives with QR codes; `/tickets` shows them; a notification appears in the bell.
+5. **Paid ticket.** Buyer: add a paid ticket, hold, pay with `4242 4242 4242 4242`. Tickets appear only after payment; `TicketPayments`, the transaction row (6.5% fee, processor fee) and the ledger status are right. A declined card (`4000 0000 0000 0002`) issues nothing.
+6. **Overselling.** With one seat left, two buyers race for it; only one succeeds.
+7. **Check-in.** Check-in user scans the ticket QR at `/check-in/<eventId>`: admitted once, then "already used"; a scan far before the window is refused; a ticket for another date or event is refused.
+8. **Reminders.** With a start time about 30 minutes away the 24 h, 2 h and 30 min reminders appear (pinned) and link to the ticket.
+9. **Refund.** Organizer cancels a paid ticket: Stripe shows the refund, the seat is available again.
+10. **Reports.** The event page shows the attendance and sales panel; `/portal/staff/events` (staff) shows totals that reconcile, and a normal user gets a 404.
 
