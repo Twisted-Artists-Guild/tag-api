@@ -11,6 +11,7 @@ using TAGWEBAPI.Controllers;
 using TAGWEBAPI.Data;
 using TAGWEBAPI.Hubs;
 using TAGWEBAPI.Models;
+using TAGWEBAPI.Services;
 using Xunit;
 using static tagApiUnitTests.VenueTestSupport;
 
@@ -132,7 +133,7 @@ public class VenuePlatformIntegrationTests
     {
         var options = await SeedAsync(databaseName);
         var context = new TAGDBContext(options);
-        return (new FeedController(context), context);
+        return (new FeedController(context, new NewsService(context), NullLogger<FeedController>.Instance), context);
     }
 
     private static FeedPostSummaryDTO Created(ActionResult<FeedPostSummaryDTO> result) =>
@@ -178,7 +179,7 @@ public class VenuePlatformIntegrationTests
         }
 
         await using var context = new TAGDBContext(options);
-        var result = await new FeedController(context).GetById(50);
+        var result = await new FeedController(context, new NewsService(context), NullLogger<FeedController>.Instance).GetById(50);
 
         Assert.Equal("/venue/terminal-west", result.Value!.SharedURL);
     }
@@ -196,7 +197,7 @@ public class VenuePlatformIntegrationTests
         }
 
         await using var context = new TAGDBContext(options);
-        var feed = new FeedController(context);
+        var feed = new FeedController(context, new NewsService(context), NullLogger<FeedController>.Instance);
 
         var publicPost = (await feed.GetById(60)).Value!;
         Assert.Equal("Terminal West", publicPost.AuthorEntityName);
