@@ -27,9 +27,6 @@ namespace TAGWEBAPI.Models.Configurations
             builder.Property(v => v.PhoneContactID)
                 .IsRequired(false);
 
-            builder.Property(v => v.EventSourceUrl)
-                .HasMaxLength(Venue.EventSourceUrlMaxLength);
-
             builder.Property(v => v.LogoPicID)
                 .IsRequired(false);
 

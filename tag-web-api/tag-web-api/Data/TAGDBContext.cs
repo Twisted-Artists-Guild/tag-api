@@ -30,6 +30,10 @@ namespace TAGWEBAPI.Data
 
         public DbSet<Blog> Blogs { get; set; }
 
+        public DbSet<NewsStory> NewsStories { get; set; }
+
+        public DbSet<NewsAuthorApplication> NewsAuthorApplications { get; set; }
+
         public DbSet<BlogImpression> BlogImpressions { get; set; }
 
         public DbSet<BugReport> BugReports { get; set; }
@@ -225,6 +229,9 @@ namespace TAGWEBAPI.Data
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.MediaCreditConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.ArtistConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BlogConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.NewsConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.NewsContributorConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.NewsAuthorApplicationConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BugReportConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BugReportStaffNoteConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.LinkerUserToArtistConfiguration());

@@ -205,4 +205,37 @@ public class LogoControllerTests
         var url = logoPicValue!.GetType().GetProperty("URL")?.GetValue(logoPicValue)?.ToString();
         Assert.Equal("https://cdn.example.com/logo.png", url);
     }
+
+    [Theory]
+    [InlineData(null, null)]
+    [InlineData(null, 1)]
+    [InlineData(1, null)]
+    [InlineData(1, 1)]
+    public async Task GetVenueById_PreservesOptionalContacts(int? externalLinkID, int? phoneContactID)
+    {
+        await using var context = CreateContext($"{nameof(GetVenueById_PreservesOptionalContacts)}-{externalLinkID}-{phoneContactID}");
+        context.Venues.Add(new Venue
+        {
+            VenueID = 6,
+            Name = "Venue profile",
+            AddressID = 1,
+            PhoneContactID = phoneContactID,
+            ExternalLinkID = externalLinkID,
+        });
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var controller = new VenueController(context,
+            new Microsoft.Extensions.Logging.Abstractions.NullLogger<VenueController>());
+        var result = await controller.GetVenueById(6);
+
+        var ok = Assert.IsType<OkObjectResult>(result.Result);
+        Assert.NotNull(ok.Value);
+        var linkID = ok.Value.GetType().GetProperty("ExternalLinkID");
+        Assert.NotNull(linkID);
+        Assert.Equal((object?)externalLinkID, linkID.GetValue(ok.Value));
+        var phoneID = ok.Value.GetType().GetProperty("PhoneContactID");
+        Assert.NotNull(phoneID);
+        Assert.Equal((object?)phoneContactID, phoneID.GetValue(ok.Value));
+    }
 }
