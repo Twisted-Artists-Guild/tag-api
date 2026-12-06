@@ -10,6 +10,8 @@
 --   * Tomorrow Show       published, starts in 23.5 hours, free. Tickets for users 2 and 5 (the 24 hour reminder is due).
 --   * Sold Out Show       published, capacity 3, all 3 tickets sold (users 1, 3, 4).
 --   * Paid Upcoming       published, in 20 days, PAID (General $15, VIP $40), no tickets sold: use it to try the Stripe test checkout.
+--   * Artist Show / Cirque Night   artist-owned (artists "Art by Em" and "Queen City Cirque", at sample venues), in 12 and 16 days: they show on
+--                         the artist profiles. Skipped when those artists don't exist.
 -- Buyers are existing users 1 to 6 (user 2 is you/staff, users 1 and 3 can sign in locally). The sold tickets are real: they have signed QR codes
 -- (when the API has its signing key). Paid sample orders use made-up payment ids ("pi_sample_..."), so they can't be refunded through Stripe.
 --
@@ -54,6 +56,24 @@ FROM (VALUES
 JOIN public."Venues" v ON lower(v."Name") = lower(s.venue)
 WHERE NOT EXISTS (SELECT 1 FROM public."Events" e WHERE e."Path" = s.path);
 
+-- 1b. Artist-owned events (shown on the artist's profile): "Art by Em" (user 2 manages it) and "Queen City Cirque" (users 3, 5 and 6)
+INSERT INTO public."Events"
+    ("Title", "Title_Plaintext", "Description", "Description_Plaintext", "PointOfContact", "Path", "VenueID", "ArtistID",
+     "StartTime", "EndTime", "Doors", "MaxOccupancy", "MinimumAge", "Cost", "StatusID", "TimeZoneId", "CheckInWindowMinutes")
+SELECT s.title, s.title, '<p>' || s.descr || '</p>', s.descr, 'sample-events@example.invalid', s.path, v."VenueID", a."ArtistID",
+       s.start_at, s.start_at + s.hours * interval '1 hour', s.start_at - interval '30 minutes', s.capacity, 0, 0, 2, 'America/New_York', 60
+FROM (VALUES
+    ('sample-activity-artist-show', 'Sample Congress Avenue Gallery', 'Art by Em', 'Sample Art by Em Studio Show',
+        'A sample show hosted by an artist, at a venue. Not a real event.',
+        ((CURRENT_DATE + 12 + time '18:00')::timestamp AT TIME ZONE 'UTC'), 2::numeric, 40),
+    ('sample-activity-cirque-night', 'Sample Orange Grove Theater', 'Queen City Cirque', 'Sample Queen City Cirque Night',
+        'A sample circus night hosted by an artist, at a venue. Not a real event.',
+        ((CURRENT_DATE + 16 + time '19:30')::timestamp AT TIME ZONE 'UTC'), 3::numeric, 120)
+) AS s(path, venue, artist, title, descr, start_at, hours, capacity)
+JOIN public."Venues" v ON lower(v."Name") = lower(s.venue)
+JOIN public."Artists" a ON lower(a."Title") = lower(s.artist)
+WHERE NOT EXISTS (SELECT 1 FROM public."Events" e WHERE e."Path" = s.path);
+
 -- 2. Ticket tiers (prices in cents)
 INSERT INTO public."EventTicketTypes" ("EventID", "Name", "Description", "PriceCents", "Quantity", "MaxPerOrder", "Visibility", "SortOrder")
 SELECT e."EventID", t.name, t.descr, t.price, t.quantity, t.max_per_order, 0, t.sort_order
@@ -65,7 +85,10 @@ FROM (VALUES
     ('sample-activity-tomorrow-show', 'General Admission', 'Standard entry.', 0, 40, 4, 0),
     ('sample-activity-sold-out-show', 'General Admission', 'The last of it.', 0, 3, 4, 0),
     ('sample-activity-paid-upcoming', 'General Admission', 'Paid: use Stripe test cards.', 1500, 60, 4, 0),
-    ('sample-activity-paid-upcoming', 'VIP', 'Paid: use Stripe test cards.', 4000, 20, 2, 1)
+    ('sample-activity-paid-upcoming', 'VIP', 'Paid: use Stripe test cards.', 4000, 20, 2, 1),
+    ('sample-activity-artist-show', 'General Admission', 'Free entry.', 0, 30, 4, 0),
+    ('sample-activity-artist-show', 'Supporter', 'Paid: use Stripe test cards.', 1000, 10, 2, 1),
+    ('sample-activity-cirque-night', 'General Admission', 'Standard entry.', 0, 100, 4, 0)
 ) AS t(path, name, descr, price, quantity, max_per_order, sort_order)
 JOIN public."Events" e ON e."Path" = t.path
 WHERE NOT EXISTS (SELECT 1 FROM public."EventTicketTypes" x WHERE x."EventID" = e."EventID" AND lower(x."Name") = lower(t.name));

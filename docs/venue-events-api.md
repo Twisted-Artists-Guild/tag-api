@@ -422,7 +422,7 @@ out, with any tickets bought for them, using `424_sample_events_remove.sql`. Bot
 
 **Sample activity (optional, for testing everything after buying):** `sql_scripts/441_sample_event_activity.sql` (after 420 to 427 and 440) adds six
 `sample-activity-*` events with sold tickets, check-ins, no-shows, a refunded ticket, paid orders with fees, a failed ledger posting, event roles and
-notifications: a past concert and workshop (analytics, repeat attendee), one starting in 25 minutes and one in 23.5 hours (reminders, check-in),
+notifications (plus two artist-owned events for Art by Em and Queen City Cirque, shown on their profiles): a past concert and workshop (analytics, repeat attendee), one starting in 25 minutes and one in 23.5 hours (reminders, check-in),
 a sold-out show, and a paid upcoming event (Stripe test checkout). Take it out with `441_sample_event_activity_remove.sql`; run remove then add again
 to refresh the times. Never run either on production.
 
