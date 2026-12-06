@@ -11,9 +11,8 @@ using TAGWEBAPI.Models;
 namespace TAGWEBAPI.Controllers
 {
     /// <summary>
-    /// The ticket lines of the signed-in buyer's cart. The buyer always comes from the token. Only free tickets can be added
-    /// for now (a paid order needs a verified payment, which comes with the secure checkout story), and a cart holds either
-    /// tickets or merchandise, not both.
+    /// The ticket lines of the signed-in buyer's cart. The buyer always comes from the token. A cart holds either
+    /// tickets or merchandise, not both. Paid tickets are paid for through TicketPaymentController.
     /// </summary>
     [ApiController]
     [Authorize]
@@ -213,12 +212,7 @@ namespace TAGWEBAPI.Controllers
                     return StatusCode(problem.Status, new { message = problem.Message });
                 }
 
-                if (context!.Type.PriceCents > 0)
-                {
-                    return Conflict(new { message = "Paid tickets can't be bought yet. Free tickets only for now." });
-                }
-
-                contexts.Add(context);
+                contexts.Add(context!);
             }
 
             var (expiresAt, reserveProblem) = await new TicketInventory(_context).ReserveAsync(userId.Value, contexts, now);
@@ -251,13 +245,8 @@ namespace TAGWEBAPI.Controllers
                 return new TicketProblem(400, "Choose at least one ticket.");
             }
 
-            var (context, problem) = await TicketRules.CheckLineAsync(_context, line, DateTime.UtcNow);
-            if (problem != null)
-            {
-                return problem;
-            }
-
-            return context!.Type.PriceCents > 0 ? new TicketProblem(409, "Paid tickets can't be bought yet. Free tickets only for now.") : null;
+            var (_, problem) = await TicketRules.CheckLineAsync(_context, line, DateTime.UtcNow);
+            return problem;
         }
     }
 

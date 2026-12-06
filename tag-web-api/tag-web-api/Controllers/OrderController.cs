@@ -19,12 +19,14 @@ namespace TAGWEBAPI.Controllers
         private readonly TAGDBContext _context;
         private readonly IModernTreasuryLedgerService _ledgerService;
         private readonly NotificationPinger? _pinger;
+        private readonly TAGWEBAPI.Integrations.Payments.IPaymentGateway? _gateway;
 
-        public OrderController(TAGDBContext context, IModernTreasuryLedgerService ledgerService, NotificationPinger? pinger = null)
+        public OrderController(TAGDBContext context, IModernTreasuryLedgerService ledgerService, NotificationPinger? pinger = null, TAGWEBAPI.Integrations.Payments.IPaymentGateway? gateway = null)
         {
             _context = context;
             _ledgerService = ledgerService;
             _pinger = pinger;
+            _gateway = gateway;
         }
 
         // Orders are private to the buyer (and staff). Seller views are private to that artist's users (and staff).
@@ -150,11 +152,11 @@ namespace TAGWEBAPI.Controllers
             if (request.UserId != 0 && request.UserId != currentUserId.Value) return NotAllowed("You can only place your own order.");
             request.UserId = currentUserId.Value;
 
-            // A cart of tickets is a ticket order: it issues tickets and, for now, only takes free ones.
+            // A cart of tickets is a ticket order: it issues tickets, and a paid one only against a verified payment.
             var ticketCart = await _context.Carts.Include(c => c.Items).FirstOrDefaultAsync(c => c.UserId == request.UserId);
             if (ticketCart != null && TicketCheckout.HasTickets(ticketCart))
             {
-                var (placed, problem) = await new TicketCheckout(_context, _pinger).PlaceAsync(request.UserId, DateTime.UtcNow);
+                var (placed, problem) = await new TicketCheckout(_context, _pinger, _gateway, _ledgerService).PlaceAsync(request.UserId, DateTime.UtcNow, request.PaymentIntentId, HttpContext.RequestAborted);
                 if (problem != null) return StatusCode(problem.Status, new { message = problem.Message });
                 return Ok(new { OrderId = placed!.Order.Id, OrderNumber = placed.Order.OrderNumber, TotalCents = placed.Order.TotalCents, Status = placed.Order.Status, TicketCount = placed.TicketCount });
             }
@@ -261,10 +263,25 @@ namespace TAGWEBAPI.Controllers
             }
             catch (Exception ex)
             {
-                // We do NOT abort the function or send a 500 error here. 
-                // The DB saved the physical order perfectly in Step 5. 
-                // If treasury crashes (rate limits, wrong API key, network error), the user still gets their successfully checked out page!
-                Console.WriteLine($"[FATAL] Modern Treasury Sync Failed for Order {orderNumber}: {ex.Message}");
+                // The order is saved, so the buyer still gets their confirmation. But the failure is written to the log as a critical
+                // entry (with the order number) so staff can see it and post the order again; it is never silent.
+                try
+                {
+                    _context.Set<Log>().Add(new Log
+                    {
+                        ShortText = "Ledger posting failed",
+                        Tags = "scope=ledger;entity=order;operation=post-ledger;result=failure;channel=db",
+                        Critical = true,
+                        LoggedData = $"orderNumber={orderNumber};paymentIntentId={request.PaymentIntentId};error={ex.Message}",
+                        UserID = request.UserId,
+                        LogTimestamp = DateTime.UtcNow,
+                    });
+                    await _context.SaveChangesAsync();
+                }
+                catch (DbUpdateException)
+                {
+                    Console.WriteLine($"[FATAL] Modern Treasury Sync Failed for Order {orderNumber}: {ex.Message}");
+                }
             }
 
             return Ok(new { 

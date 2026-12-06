@@ -96,6 +96,29 @@ public class EventStaffReportTests
     }
 
     [Fact]
+    public async Task StaffCanSeeAndRetryFailedLedgerPostings()
+    {
+        await using var db = await SeedAsync("ledgerretry");
+        var order = new Order { UserId = 21, OrderNumber = "TAG-X", TotalCents = 4000, Status = "Completed" };
+        db.Orders.Add(order);
+        await db.SaveChangesAsync();
+        db.EventTicketTransactions.Add(new EventTicketTransaction { OrderID = order.Id, EventID = db.Events.First().EventID, EventTicketTypeID = 1, Quantity = 1, GrossCents = 2000, OwnerType = "Venue", OwnerID = 1, CreatedAt = Now });
+        db.TicketPayments.Add(new TicketPayment { UserID = 21, PaymentIntentID = "pi_x", AmountCents = 2000, Status = TicketPaymentStatus.Fulfilled, OrderID = order.Id, LedgerStatus = LedgerPostStatus.Failed, LedgerError = "down" });
+        await db.SaveChangesAsync();
+
+        var ledger = new Moq.Mock<TAGWEBAPI.Integrations.ModernTreasury.IModernTreasuryLedgerService>();
+        var staff = new EventStaffReportController(db, new FixedTime(Now), ledger.Object) { ControllerContext = As(db, StaffId).ControllerContext };
+        Assert.Equal(1, (int)Prop(Prop(Body(await staff.Get()), "ledger"), "failed")!);
+
+        var other = new EventStaffReportController(db, new FixedTime(Now), ledger.Object) { ControllerContext = As(db, OwnerId).ControllerContext };
+        Assert.IsType<ForbidResult>(await other.RetryLedger());
+
+        var result = Body(await staff.RetryLedger());
+        Assert.Equal(1, (int)Prop(result, "posted")!);
+        Assert.Equal(LedgerPostStatus.Posted, db.TicketPayments.Single().LedgerStatus);
+    }
+
+    [Fact]
     public async Task AMismatchIsFlaggedAndBadRangesAreRefused()
     {
         await using var db = await SeedAsync("mismatch", balanced: false);

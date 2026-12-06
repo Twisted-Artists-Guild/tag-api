@@ -1,7 +1,50 @@
 # Venue events API
 
 Story #332. A venue can host events, and the people who run a venue manage them from the venue portal. This page covers who can
-do what, the event lifecycle, and the endpoints.
+do what, the event lifecycle, and the endpoints. Later stories (#420 to #440, parent #411) added hosts and roles, recurring dates, ticket types,
+buying, signed QR tickets, check-in, notifications, discovery, analytics, staff reporting and paid checkout; each has its own section below.
+
+## Events feature at a glance (#411)
+
+| Area | Where it is described | Main code |
+| --- | --- | --- |
+| Event model, time zone, sales window, check-in window (#420) | Endpoints, Lifecycle | `Models/Event/Event.cs`, `EventController` |
+| Hosts and roles: Owner, Admin, Staff, CheckIn, ReadOnly (#421) | Who manages an event | `EventAccess`, `EventHostController` |
+| Recurring events and dates (#422) | Recurring events | `RecurrenceEngine`, `EventOccurrenceController` |
+| Ticket types and capacity (#423) | Ticket types and capacity | `EventTicketTypeController`, `TicketCapacity` |
+| Buying through the cart, holds, no overselling (#424) | Buying tickets through the cart | `TicketCartController`, `TicketInventory`, `TicketCheckout` |
+| Signed QR ticket, My Tickets, email (#425) | Ticket identifier, signed QR code | `TicketQrSigner`, `MyTicketsController` |
+| Check-in at the door (#426) | Checking tickets in | `CheckInController` |
+| Notifications and reminders (#427) | Notifications and reminders | `EventNotifier`, `ReminderService` |
+| Discovery list and calendar (#428) | Finding events | `EventDiscoveryController` |
+| Organizer analytics (#429) | Attendance and sales analytics | `EventAnalyticsController` |
+| Staff report (#430) | Staff event report | `EventStaffReportController` |
+| Secure paid checkout, refunds, fees, ledger (#440) | Secure paid ticket checkout | `TicketPaymentController`, `IPaymentGateway` |
+
+## Definition of Done (#411): where each item is met
+
+Checked by the automated tests (xUnit, `tests/20_` to `tests/31_`; node:test for the website) and by the manual walkthrough at the end of this page.
+
+| Item | Status | Evidence |
+| --- | --- | --- |
+| One-time events can be created | Done for **venue-hosted** events (portal). Artist-owned events can be managed and have all the features, but the old generic artist create/edit pages (`/events/create`, `/events/update`) are still the broken legacy ones | `VenueEventForm`; API create works for artist or venue |
+| Recurring events; rules generate dates correctly | Done | `RecurrenceEngine` tests (#422) |
+| Owners edit details; ownership and permissions enforced | Done | role tests (#421), `EventAccess` used by every endpoint |
+| Multiple and custom ticket tiers | Done | #423 tests |
+| Capacity limits prevent overselling | Done | per-event database lock, `EventTicketInventory`; verified on PostgreSQL during #424 |
+| RSVPs and purchases create unique ticket records | Done | #424 and #440 tests |
+| Unique identifier, QR generated and validated; no double scan; permissions; scan window | Done | #425 and #426 tests |
+| Confirmation email; tickets in the app; reminders at 24 h, 2 h and 30 min that link to the ticket | Done. Reminders are **in-app** (bell and `/notifications`); reminder **emails** are not sent (the API has no email sender) | #425 and #427 tests |
+| Sales, revenue, attendance and check-in reporting | Done | #429 and #430 tests |
+| PostgreSQL schema deployed | Numbered scripts (below), run by hand | `sql_scripts/420` to `427`, `440` |
+| **EF Core migrations** | **Not used, by decision.** This repository has no EF migrations; schema changes are idempotent SQL scripts | `sql_scripts/` |
+| Payment abstraction layer | Done | `IPaymentGateway` (Stripe, and a fake in tests) |
+| API endpoints documented | Done | this page |
+| End-to-end testing | Automated tests plus the manual walkthrough below. The API could not be started on the development machine (Windows Application Control), so the walkthrough must be run against a deployed or local API before launch | below |
+
+Known gaps, none blocking the soft launch: reminder emails; merchandise checkout still trusts the client payment (separate from tickets);
+posting refunds back to the ledger; automatic refunds when a whole event is cancelled; event images on the discovery cards; a sales
+trendline chart (the sales-over-time numbers are there).
 
 ## Who manages an event
 
@@ -166,8 +209,7 @@ Tickets go through the same cart as merchandise, with these rules:
 - A ticket can be added only if the event is published at a public venue, the tier is `Public`, on sale (tier and event windows), the
   date exists and hasn't been cancelled or finished, and the quantity is within `maxPerOrder` (counting what is already in the cart).
   A recurring event needs a date; a one-time event refuses one.
-- **Only free tickets can be bought for now.** Paid tickets are refused (409) until the secure paid checkout (#440): today's checkout
-  trusts the prices the browser sends and does not verify the Stripe payment.
+- **Paid tickets** are paid for first (story #440, see below). A free cart needs no payment.
 - **No overselling.** Sold and held tickets are counted per ticket type **and per date** (`EventTicketInventory`). Every change runs
   under a per-event database lock, so two buyers can't both take the last ticket. A date can also have a smaller capacity
   (`capacityOverride`, #422) shared by all its ticket types.
@@ -187,12 +229,42 @@ Tickets go through the same cart as merchandise, with these rules:
 | `POST /api/cart/checkout/start` | Signed in | Reserves the tickets for 15 minutes. 409 with a reason if there are not enough |
 | `DELETE /api/cart/checkout/hold` | Signed in | Gives the tickets back |
 | `GET /api/event/{id}/tickets?occurrenceId=` | Check-in staff and above | The issued tickets (at most 500) and the total |
-| `POST /api/event/{id}/tickets/{ticketId}/cancel` | Admin and above | Marks the ticket `Refunded` (paid) or `Cancelled` (free), puts the seat back on sale and records the refunded amount. Used or already cancelled tickets return 409. **The money is refunded by hand in Stripe for now** (`refundDueCents` says how much) |
+| `POST /api/event/{id}/tickets/{ticketId}/cancel` | Admin and above | Marks the ticket `Refunded` (paid) or `Cancelled` (free), puts the seat back on sale and records the refunded amount. A paid ticket bought online is **refunded through Stripe first** (`refunded`, `refundedCents`); if Stripe fails the ticket is untouched (502) and the cancel can be retried. Used or already cancelled tickets return 409 |
 
 **Cart and order endpoints now need sign-in.** Every `/api/cart` and `/api/order` endpoint takes the user from the token. A user id sent
 in the request is only accepted when it is the signed-in user (otherwise 403). Buyer orders are visible to the buyer and staff; an
-artist's orders (and shipping them) to that artist's users and staff. Merchandise checkout still trusts the client's payment intent;
-that is tracked in #440.
+artist's orders (and shipping them) to that artist's users and staff. **Merchandise checkout still trusts the client's payment intent and
+prices** (only the ticket checkout is verified, below); that is a separate follow-up. A failed merchandise ledger posting is now written to the
+log as a critical entry (`scope=ledger`) instead of only the console.
+
+## Secure paid ticket checkout (story #440)
+
+Run `sql_scripts/440_ticket_payments.sql` first (the `TicketPayments` table). Settings (user secrets or environment, **never committed**):
+`Stripe:SecretKey` and `Stripe:WebhookSecret`. The API talks to Stripe's REST API directly through `IPaymentGateway`
+(`Integrations/Payments`), so there is no new package to audit; tests use a fake gateway.
+
+1. The buyer holds the tickets (`POST /api/cart/checkout/start`; paid tickets are now allowed).
+2. `POST /api/cart/tickets/payment` (signed in) prices the cart **from the database**, requires a live hold for it, creates the Stripe
+   PaymentIntent (metadata: the buyer) and saves a `TicketPayments` row with that amount. Returns `{ paymentIntentId, clientSecret, amountCents }`.
+   Free carts get 400; no Stripe settings gives 503.
+3. The browser confirms the card with Stripe, then calls `POST /api/order/place-order` with `paymentIntentId`.
+4. The server issues tickets **only if** the payment is known and belongs to the buyer, was not used before, Stripe says it `succeeded`
+   with the same amount, currency and buyer, and the cart still costs what was paid. Otherwise: 402 (not paid / no payment), 404
+   (unknown or someone else's), 409 (reused, mismatch, cart changed). If the cart changed or the seats are gone after paying, the payment is
+   **refunded automatically** (`TicketPayments.Status = Refunded`).
+5. Backup: Stripe's `payment_intent.succeeded` webhook to `POST /api/webhooks/stripe/tickets` (signature checked, 5 minute limit) runs the
+   same checks and places the order if the browser never came back. Add that URL as a webhook endpoint in Stripe and put its signing
+   secret in `Stripe:WebhookSecret`.
+
+**Fees.** Per line: platform fee 6.5% of gross, the processor fee (Stripe's real fee from the charge's balance transaction, split across lines
+by gross), and `NetCents = gross - platform fee - processor fee`, so the platform fee comes out of the organizer's proceeds.
+
+**Ledger.** After the order is saved, one Modern Treasury entry is posted per settling owner: the artist (`artist`, the artist id), or for a
+venue-hosted event the venue (`vendor`, `venue_<id>`). The result is kept on the payment (`LedgerStatus`: Posted, or Failed with `LedgerError`),
+never swallowed. Staff see failures on the staff event report and can retry with `POST /api/staff/event-report/retry-ledger`.
+
+Not done: posting refunds back to the ledger, refunding paid tickets automatically when an organizer cancels a whole event, and verifying
+merchandise payments.
 
 ## Ticket identifier, signed QR code and My Tickets (story #425)
 
@@ -291,7 +363,7 @@ Not done here: reminder **emails** (the API has no email sender yet; the confirm
 most 366 days. It returns events by status, tickets issued in the range (active, used, refunded, cancelled, free, paid), check-in scans,
 revenue (gross, platform fee, processor fee, net to organizers, refunded, from `EventTicketTransactions`), the top 10 events by tickets, and a
 **reconciliation**: ticket count and gross from the tickets themselves against the transaction ledger. `balanced` is false when they differ.
-Paid checkout and the venue ledger arrive with #440; until then the ledger only holds free-ticket rows.
+Paid tickets post to the ledger as described under #440; the reconciliation compares tickets with the `EventTicketTransactions` rows, and the report also shows how many ticket payments failed to post to the Modern Treasury ledger (with a retry button).
 
 ## Attendance and sales analytics (story #429)
 
@@ -356,4 +428,25 @@ admit only once. Safe to run again.
 
 Run `sql_scripts/427_user_notifications.sql` (story #427, after 426) to create `UserNotifications`. Its unique `DedupeKey` is what keeps a
 reminder from being made twice. Safe to run again.
+
+**Deploy order.** Run these in order, once, against the right database (`SELECT current_database(), inet_server_addr();` first), then deploy the API:
+`332`, `420`, `421`, `422`, `423`, `424`, `425`, `426`, `427`, `440`. All are idempotent. Settings the API needs: `TicketQr:ActiveKeyId` and its
+key (`TicketQr:Keys:<id>`), `Stripe:SecretKey`, `Stripe:WebhookSecret`; optional `Reminders:Enabled` and `Reminders:IntervalSeconds`. The website needs
+`STRIPE_PUBLIC_KEY` and the Azure email settings (see its `docs/env.md`). Add the Stripe webhook endpoint
+`https://<api-host>/api/webhooks/stripe/tickets` (event `payment_intent.succeeded`).
+
+## End-to-end walkthrough
+
+Use two accounts: an organizer (venue owner or staff) and a buyer, plus Stripe test mode. Optional sample data: `424_sample_events.sql`.
+
+1. **Create.** Organizer: portal, venue, new event; fill it in; add a weekly schedule (Schedule panel) and check the dates; add a free and a paid ticket type with a capacity; publish.
+2. **Roles.** Add a second user as Check-in in the Hosts panel. They can open the scanner but not edit; a stranger sees nothing.
+3. **Discover.** `/events` filters, `/events/calendar`, the artist profile and venue page all list the event; the event page opens at `/events/<path>`.
+4. **Free ticket.** Buyer: choose a date and quantity, add to cart, `/checkout/tickets`, get the tickets. Email arrives with QR codes; `/tickets` shows them; a notification appears in the bell.
+5. **Paid ticket.** Buyer: add a paid ticket, hold, pay with `4242 4242 4242 4242`. Tickets appear only after payment; `TicketPayments`, the transaction row (6.5% fee, processor fee) and the ledger status are right. A declined card (`4000 0000 0000 0002`) issues nothing.
+6. **Overselling.** With one seat left, two buyers race for it; only one succeeds.
+7. **Check-in.** Check-in user scans the ticket QR at `/check-in/<eventId>`: admitted once, then "already used"; a scan far before the window is refused; a ticket for another date or event is refused.
+8. **Reminders.** With a start time about 30 minutes away the 24 h, 2 h and 30 min reminders appear (pinned) and link to the ticket.
+9. **Refund.** Organizer cancels a paid ticket: Stripe shows the refund, the seat is available again.
+10. **Reports.** The event page shows the attendance and sales panel; `/portal/staff/events` (staff) shows totals that reconcile, and a normal user gets a 404.
 

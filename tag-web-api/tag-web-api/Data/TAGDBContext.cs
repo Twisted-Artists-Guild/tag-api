@@ -56,6 +56,8 @@ namespace TAGWEBAPI.Data
 
         public DbSet<EventCheckIn> EventCheckIns { get; set; }
 
+        public DbSet<TicketPayment> TicketPayments { get; set; }
+
         public DbSet<UserNotification> UserNotifications { get; set; }
 
 
@@ -238,6 +240,7 @@ namespace TAGWEBAPI.Data
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketInventoryConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketHoldConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventCheckInConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.TicketPaymentConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.UserNotificationConfiguration());
 
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.StaffConfiguration());

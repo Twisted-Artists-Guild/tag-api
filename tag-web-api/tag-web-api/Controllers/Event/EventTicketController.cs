@@ -6,13 +6,14 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TAGWEBAPI.Data;
+using TAGWEBAPI.Integrations.Payments;
 using TAGWEBAPI.Models;
 
 namespace TAGWEBAPI.Controllers
 {
     /// <summary>
     /// The tickets issued for an event. People who can check tickets in (and above) see the list; cancelling a ticket needs
-    /// the Admin role or above. The money for a cancelled paid ticket is refunded by hand for now.
+    /// the Admin role or above. A paid ticket bought online is refunded through the payment provider when it is cancelled.
     /// </summary>
     [ApiController]
     [Authorize]
@@ -22,10 +23,12 @@ namespace TAGWEBAPI.Controllers
         private const int MaxListSize = 500;
 
         private readonly TAGDBContext _context;
+        private readonly IPaymentGateway? _gateway;
 
-        public EventTicketController(TAGDBContext context)
+        public EventTicketController(TAGDBContext context, IPaymentGateway? gateway = null)
         {
             _context = context;
+            _gateway = gateway;
         }
 
         [HttpGet]
@@ -71,6 +74,7 @@ namespace TAGWEBAPI.Controllers
             }
 
             var inventory = new TicketInventory(_context);
+            var refunded = false;
             var result = await inventory.RunLockedAsync<(EventTicket? Ticket, IActionResult? Failure)>(new[] { eventId }, async () =>
             {
                 var ticket = await _context.EventTickets.FirstOrDefaultAsync(t => t.EventTicketID == ticketId && t.EventID == eventId);
@@ -85,6 +89,30 @@ namespace TAGWEBAPI.Controllers
                 }
 
                 var paid = ticket.UnitPriceCents > 0;
+
+                // A paid ticket bought online is refunded through the payment provider first. If that fails nothing changes, so the
+                // cancel can simply be tried again (the provider call is idempotent per ticket).
+                var intentId = paid && ticket.OrderItemID.HasValue
+                    ? await _context.Orders.Where(o => o.Items.Any(i => i.Id == ticket.OrderItemID)).Select(o => o.StripePaymentIntentId).FirstOrDefaultAsync()
+                    : null;
+                if (!string.IsNullOrEmpty(intentId))
+                {
+                    if (_gateway == null || !_gateway.IsConfigured)
+                    {
+                        return (null, StatusCode(StatusCodes.Status503ServiceUnavailable, new { message = "Refunds are not set up on the server yet." }));
+                    }
+
+                    try
+                    {
+                        await _gateway.RefundAsync(intentId, ticket.UnitPriceCents, $"refund-ticket-{ticket.EventTicketID}", HttpContext.RequestAborted);
+                        refunded = true;
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException)
+                    {
+                        return (null, StatusCode(StatusCodes.Status502BadGateway, new { message = "The refund could not be made. The ticket was not cancelled; try again." }));
+                    }
+                }
+
                 ticket.Status = paid ? EventTicketStatus.Refunded : EventTicketStatus.Cancelled;
                 await inventory.GiveBackAsync(ticket);
 
@@ -109,7 +137,7 @@ namespace TAGWEBAPI.Controllers
 
             var cancelled = result.Ticket!;
             await WriteAuditAsync("Ticket cancelled", $"eventId={eventId};ticketId={ticketId};status={cancelled.Status}");
-            return Ok(new { cancelled.EventTicketID, Status = cancelled.Status.ToString(), RefundDueCents = cancelled.UnitPriceCents });
+            return Ok(new { cancelled.EventTicketID, Status = cancelled.Status.ToString(), Refunded = refunded, RefundedCents = refunded ? cancelled.UnitPriceCents : 0, RefundDueCents = refunded ? 0 : cancelled.UnitPriceCents });
         }
 
         private async Task<(Event? Event, IActionResult? Failure)> LoadAsync(int eventId, EventAction action)
