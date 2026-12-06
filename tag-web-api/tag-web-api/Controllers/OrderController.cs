@@ -18,18 +18,42 @@ namespace TAGWEBAPI.Controllers
     {
         private readonly TAGDBContext _context;
         private readonly IModernTreasuryLedgerService _ledgerService;
+        private readonly NotificationPinger? _pinger;
+        private readonly TAGWEBAPI.Integrations.Payments.IPaymentGateway? _gateway;
 
-        public OrderController(TAGDBContext context, IModernTreasuryLedgerService ledgerService)
+        public OrderController(TAGDBContext context, IModernTreasuryLedgerService ledgerService, NotificationPinger? pinger = null, TAGWEBAPI.Integrations.Payments.IPaymentGateway? gateway = null)
         {
             _context = context;
             _ledgerService = ledgerService;
+            _pinger = pinger;
+            _gateway = gateway;
         }
+
+        // Orders are private to the buyer (and staff). Seller views are private to that artist's users (and staff).
+        private async Task<bool> MayViewBuyerOrdersAsync(int userId)
+        {
+            var current = VenueAccess.GetUserId(User);
+            return current.HasValue && (current.Value == userId || await VenueAccess.IsStaffAsync(_context, current.Value));
+        }
+
+        private async Task<bool> MayManageArtistAsync(int artistId)
+        {
+            var current = VenueAccess.GetUserId(User);
+            return current.HasValue && await ArtistAccess.CanManageAsync(_context, artistId, current.Value);
+        }
+
+        private ObjectResult NotAllowed(string message) => StatusCode(StatusCodes.Status403Forbidden, new { message });
 
         // GET: api/order/user/5
         // Get all orders grouped for a specific buyer
         [HttpGet("user/{userId}")]
         public async Task<IActionResult> GetUserOrders(int userId)
         {
+            if (!await MayViewBuyerOrdersAsync(userId))
+            {
+                return NotAllowed("Those are not your orders.");
+            }
+
             var orders = await _context.Orders
                 .Include(o => o.Items)
                     .ThenInclude(i => i.Listing)
@@ -45,6 +69,11 @@ namespace TAGWEBAPI.Controllers
         [HttpGet("artist/{artistId}")]
         public async Task<IActionResult> GetArtistOrders(int artistId)
         {
+            if (!await MayManageArtistAsync(artistId))
+            {
+                return NotAllowed("You can't see this artist's orders.");
+            }
+
             var orders = await _context.Orders
                 .Include(o => o.Items)
                     .ThenInclude(i => i.Listing)
@@ -80,6 +109,9 @@ namespace TAGWEBAPI.Controllers
         {
             if (userId == null && artistId == null) return BadRequest("Must provide userId or artistId to auth.");
 
+            if (userId.HasValue && !await MayViewBuyerOrdersAsync(userId.Value)) return NotAllowed("Those are not your orders.");
+            if (artistId.HasValue && !await MayManageArtistAsync(artistId.Value)) return NotAllowed("You can't see this artist's orders.");
+
             var query = _context.Orders
                 .Include(o => o.Items)
                     .ThenInclude(i => i.Listing)
@@ -114,6 +146,21 @@ namespace TAGWEBAPI.Controllers
         [HttpPost("place-order")]
         public async Task<IActionResult> PlaceOrder([FromBody] PlaceOrderRequest request)
         {
+            // The buyer is the signed-in user. A user id in the request is only accepted when it is the same person.
+            var currentUserId = VenueAccess.GetUserId(User);
+            if (currentUserId == null) return Unauthorized();
+            if (request.UserId != 0 && request.UserId != currentUserId.Value) return NotAllowed("You can only place your own order.");
+            request.UserId = currentUserId.Value;
+
+            // A cart of tickets is a ticket order: it issues tickets, and a paid one only against a verified payment.
+            var ticketCart = await _context.Carts.Include(c => c.Items).FirstOrDefaultAsync(c => c.UserId == request.UserId);
+            if (ticketCart != null && TicketCheckout.HasTickets(ticketCart))
+            {
+                var (placed, problem) = await new TicketCheckout(_context, _pinger, _gateway, _ledgerService).PlaceAsync(request.UserId, DateTime.UtcNow, request.PaymentIntentId, HttpContext.RequestAborted);
+                if (problem != null) return StatusCode(problem.Status, new { message = problem.Message });
+                return Ok(new { OrderId = placed!.Order.Id, OrderNumber = placed.Order.OrderNumber, TotalCents = placed.Order.TotalCents, Status = placed.Order.Status, TicketCount = placed.TicketCount });
+            }
+
             // 1. Fetch Cart
             var cart = await _context.Carts
                 .Include(c => c.Items)
@@ -216,10 +263,25 @@ namespace TAGWEBAPI.Controllers
             }
             catch (Exception ex)
             {
-                // We do NOT abort the function or send a 500 error here. 
-                // The DB saved the physical order perfectly in Step 5. 
-                // If treasury crashes (rate limits, wrong API key, network error), the user still gets their successfully checked out page!
-                Console.WriteLine($"[FATAL] Modern Treasury Sync Failed for Order {orderNumber}: {ex.Message}");
+                // The order is saved, so the buyer still gets their confirmation. But the failure is written to the log as a critical
+                // entry (with the order number) so staff can see it and post the order again; it is never silent.
+                try
+                {
+                    _context.Set<Log>().Add(new Log
+                    {
+                        ShortText = "Ledger posting failed",
+                        Tags = "scope=ledger;entity=order;operation=post-ledger;result=failure;channel=db",
+                        Critical = true,
+                        LoggedData = $"orderNumber={orderNumber};paymentIntentId={request.PaymentIntentId};error={ex.Message}",
+                        UserID = request.UserId,
+                        LogTimestamp = DateTime.UtcNow,
+                    });
+                    await _context.SaveChangesAsync();
+                }
+                catch (DbUpdateException)
+                {
+                    Console.WriteLine($"[FATAL] Modern Treasury Sync Failed for Order {orderNumber}: {ex.Message}");
+                }
             }
 
             return Ok(new { 
@@ -233,6 +295,8 @@ namespace TAGWEBAPI.Controllers
         [HttpPost("{id}/ship")]
         public async Task<IActionResult> MarkOrderAsShipped(int id, [FromQuery] int artistId)
         {
+            if (!await MayManageArtistAsync(artistId)) return NotAllowed("You are not authorized to update this order.");
+
             var order = await _context.Orders
                 .Include(o => o.Items)
                     .ThenInclude(i => i.Listing)

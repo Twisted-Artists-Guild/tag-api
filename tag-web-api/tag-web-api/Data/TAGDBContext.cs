@@ -44,6 +44,27 @@ namespace TAGWEBAPI.Data
 
         public DbSet<Event> Events { get; set; }
 
+        public DbSet<EventHost> EventHosts { get; set; }
+
+        public DbSet<EventOccurrence> EventOccurrences { get; set; }
+
+        public DbSet<EventTicketType> EventTicketTypes { get; set; }
+
+        public DbSet<EventTicket> EventTickets { get; set; }
+
+        public DbSet<EventTicketTransaction> EventTicketTransactions { get; set; }
+
+        public DbSet<EventTicketInventory> EventTicketInventory { get; set; }
+
+        public DbSet<EventTicketHold> EventTicketHolds { get; set; }
+
+        public DbSet<EventCheckIn> EventCheckIns { get; set; }
+
+        public DbSet<TicketPayment> TicketPayments { get; set; }
+
+        public DbSet<UserNotification> UserNotifications { get; set; }
+
+
         public DbSet<EventCategory> EventCategories { get; set; }
 
         public DbSet<ExternalLink> ExternalLinks { get; set; }
@@ -218,11 +239,30 @@ namespace TAGWEBAPI.Data
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.LogConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.ListingConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventHostConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventOccurrenceConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketTypeConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketTransactionConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketInventoryConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketHoldConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventCheckInConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.TicketPaymentConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.UserNotificationConfiguration());
+
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.StaffConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.StaffRoleConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.TicketConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.TicketTypeConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.VenueConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.LinkerUserToVenueConfiguration());
+        modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.VenueCategoryConfiguration());
+        modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.LinkerVenueToCategoryConfiguration());
+        modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.VenueTagConfiguration());
+        modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.LinkerVenueToTagConfiguration());
+        modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.RegionConfiguration());
+        modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.LinkerVenueToRegionConfiguration());
+        modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.LinkerArtistToRegionConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.ArtistPermissionsConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.ContestConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.ContestEntryConfiguration());

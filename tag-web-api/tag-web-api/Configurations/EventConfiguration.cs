@@ -65,6 +65,12 @@ public class EventConfiguration : IEntityTypeConfiguration<Event>
         builder.Property(e => e.LogoPicID)
             .IsRequired(false);
 
+        builder.Property(e => e.TimeZoneId)
+            .HasMaxLength(64);
+
+        builder.Property(e => e.CheckInWindowMinutes)
+            .HasDefaultValue(Event.DefaultCheckInWindowMinutes);
+
         builder.HasIndex(e => e.Path)
             .IsUnique();
 
@@ -77,7 +83,8 @@ public class EventConfiguration : IEntityTypeConfiguration<Event>
         builder.HasOne(e => e.Artist)
             .WithMany()
             .HasForeignKey(e => e.ArtistID)
-            .OnDelete(DeleteBehavior.Restrict);
+            .OnDelete(DeleteBehavior.Restrict)
+            .IsRequired(false);
 
         builder.HasOne(e => e.EventCategory)
             .WithMany()

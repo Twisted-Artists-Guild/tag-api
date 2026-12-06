@@ -12,7 +12,8 @@ public class Event
     [Key]
     public int EventID { get; set; }
 
-    public int ArtistID { get; set; }
+    // Null when the venue hosts the event itself. Then the venue's owners (or staff) manage it.
+    public int? ArtistID { get; set; }
 
     public decimal Cost { get; set; }
 
@@ -61,8 +62,27 @@ public class Event
 
     public EventStatus StatusID { get; set; } = EventStatus.Draft;
 
+    // How the event repeats (JSON, see RecurrenceRule). Null for a one-time event.
+    public string? RecurrenceRule { get; set; }
+
+    // IANA time zone the event takes place in (for example America/New_York). Null for events created before time
+    // zones were recorded.
+    public string? TimeZoneId { get; set; }
+
+    // Window in which tickets can be bought. Null means no limit on that side.
+    public DateTime? SalesStart { get; set; }
+
+    public DateTime? SalesEnd { get; set; }
+
+    // How long before the doors open check-in staff may start scanning tickets.
+    public int CheckInWindowMinutes { get; set; } = DefaultCheckInWindowMinutes;
+
+    public const int DefaultCheckInWindowMinutes = 60;
+
+    public const int MaxCheckInWindowMinutes = 360;
+
     // Navigation properties
-    public Artist Artist { get; set; }
+    public Artist? Artist { get; set; }
 
     public EventCategory? EventCategory { get; set; }
 
