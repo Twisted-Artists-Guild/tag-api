@@ -13,6 +13,7 @@ using System.IO;
 using System.Linq;
 using System.Text.Json;
 using System.Text.RegularExpressions;
+using System.Security.Claims;
 using System.Threading.Tasks;
 using TAGWEBAPI.Data;
 using TAGWEBAPI.Models;
@@ -402,7 +403,7 @@ namespace TAGWEBAPI.Controllers
         }
 
         [HttpPut("{id}")]
-        public async Task<IActionResult> PutBlog(int id, [FromBody] Blog dto)
+        public async Task<IActionResult> PutBlog(int id, [FromBody] UpdateBlogRequest dto, CancellationToken cancellationToken = default)
         {
             // 1. Basic Validation
             if (id != dto.BlogID)
@@ -413,8 +414,15 @@ namespace TAGWEBAPI.Controllers
 
             // 2. Fetch the EXISTING record from the DB
             // This is safer than _context.Entry(blog).State = Modified
-            var blog = await _context.Blogs.FindAsync(id);
+            var blog = await _context.Blogs.FindAsync(new object[] { id }, cancellationToken);
             if (blog == null) return NotFound();
+            if (!CanManageBlog(blog)) return Forbid();
+            if (blog.StatusID == BlogStatus.ModerationBlocked) return Forbid();
+            if (dto.Modified != blog.Modified)
+                return Conflict("This blog has changed. Reload it before saving.");
+            var nextStatus = dto.StatusID ?? blog.StatusID;
+            if (!Enum.IsDefined(nextStatus) || nextStatus == BlogStatus.ModerationBlocked)
+                return BadRequest("Choose a valid publication status.");
 
             // 3. Unique Path Check (Only if Path is changing)
             if (dto.Path != blog.Path)
@@ -427,35 +435,50 @@ namespace TAGWEBAPI.Controllers
             // 4. Map only the allowed fields
             blog.Title = dto.Title;
             blog.Body = dto.Body;
-            blog.Body_Plaintext = dto.Body_Plaintext;
+            blog.Body_Plaintext = StripHtmlToPlaintext(dto.Body);
             blog.Byline = dto.Byline;
-            blog.UserID = dto.UserID;
+            blog.Title_Plaintext = StripHtmlToPlaintext(dto.Title);
+            blog.Byline_Plaintext = StripHtmlToPlaintext(dto.Byline);
+            blog.StatusID = nextStatus;
             blog.Modified = DateTime.UtcNow; // Set on server
 
             // 5. Save Changes
             try
             {
-                await _context.SaveChangesAsync();
+                await _context.SaveChangesAsync(cancellationToken);
             }
             catch (DbUpdateConcurrencyException)
             {
-                if (!BlogExists(id)) return NotFound();
-                throw;
+                return Conflict("This blog has changed. Reload it before saving.");
             }
 
             return NoContent(); // 204 is the standard success for PUT
         }
 
         [HttpPost]
-        public async Task<ActionResult<Blog>> PostBlog(Blog blog)
+        public async Task<ActionResult<Blog>> PostBlog(UpdateBlogRequest request, CancellationToken cancellationToken = default)
         {
             if (_context.Blogs == null)
             {
                 return Problem("Entity set 'TAGDBContext.Blogs' is null.");
             }
 
-            // Set creation timestamp
-            blog.Created = DateTime.UtcNow;
+            var claim = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+            if (!int.TryParse(claim, out var authorId) || authorId <= 0) return Unauthorized();
+            if (!IsBlogStaff() && !User.IsInRole("author") && !User.HasClaim("roles", "author")
+                && !User.HasClaim("permissions", "blog:create")) return Forbid();
+            var status = request.StatusID ?? BlogStatus.Draft;
+            if (status is not (BlogStatus.Draft or BlogStatus.PendingReview or BlogStatus.Published))
+                return BadRequest("New blogs must be drafts, pending review, or published.");
+            var blog = new Blog
+            {
+                Title = request.Title, Byline = request.Byline, Body = request.Body,
+                Title_Plaintext = StripHtmlToPlaintext(request.Title),
+                Byline_Plaintext = StripHtmlToPlaintext(request.Byline),
+                Body_Plaintext = StripHtmlToPlaintext(request.Body),
+                Path = request.Path, UserID = authorId, Created = DateTime.UtcNow, StatusID = status,
+                CoverPicID = request.CoverPicID, GalleryID = request.GalleryID,
+            };
 
             // Generate a unique path if not provided
             if (string.IsNullOrWhiteSpace(blog.Path))
@@ -475,13 +498,13 @@ namespace TAGWEBAPI.Controllers
             }
 
             _context.Blogs.Add(blog);
-            await _context.SaveChangesAsync();
+            await _context.SaveChangesAsync(cancellationToken);
 
             return CreatedAtAction("GetBlog", new { id = blog.BlogID }, blog);
         }
 
         [HttpDelete("{id}")]
-        public async Task<IActionResult> DeleteBlog(int id)
+        public async Task<IActionResult> DeleteBlog(int id, CancellationToken cancellationToken = default)
         {
             if (_context.Blogs == null)
             {
@@ -492,12 +515,20 @@ namespace TAGWEBAPI.Controllers
             {
                 return NotFound();
             }
+            if (!CanManageBlog(blog)) return Forbid();
 
             _context.Blogs.Remove(blog);
-            await _context.SaveChangesAsync();
+            await _context.SaveChangesAsync(cancellationToken);
 
             return NoContent();
         }
+
+        private bool IsBlogStaff() => User.IsInRole("admin") || User.HasClaim("roles", "admin")
+            || User.IsInRole("staff") || User.HasClaim("roles", "staff") || User.HasClaim("permissions", "blog:update");
+
+        private bool CanManageBlog(Blog blog) => IsBlogStaff()
+            || int.TryParse(User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub"), out var userId)
+                && userId == blog.UserID;
 
         [HttpGet("credit-roles")]
         public async Task<ActionResult<IEnumerable<CreditRole>>> GetCreditRoles()
