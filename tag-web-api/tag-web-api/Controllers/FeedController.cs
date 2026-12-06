@@ -374,7 +374,7 @@ public class FeedController : ControllerBase
             Body_Plaintext = post.Body_Plaintext,
             SharedEntityType = post.SharedEntityType,
             SharedEntityID = post.SharedEntityID,
-            SharedURL = isArticle ? null : post.SharedURL,
+            SharedURL = isArticle ? null : sharedUrl,
             SharedEntityPreview = sharedPreview,
             PictureID = post.PictureID,
             PictureURL = post.Picture?.URL,
