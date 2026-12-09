@@ -3,10 +3,13 @@
 // </copyright>
 
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using System.Security.Claims;
 using System.Text.RegularExpressions;
 using TAGWEBAPI.Data;
 using TAGWEBAPI.Models;
+using TAGWEBAPI.Services;
 
 namespace TAGWEBAPI.Controllers;
 
@@ -15,11 +18,15 @@ namespace TAGWEBAPI.Controllers;
 public class FeedController : ControllerBase
 {
     private readonly TAGDBContext _context;
+    private readonly INewsService _news;
+    private readonly ILogger<FeedController> _logger;
     private static readonly Random _rng = new();
 
-    public FeedController(TAGDBContext context)
+    public FeedController(TAGDBContext context, INewsService news, ILogger<FeedController> logger)
     {
         _context = context;
+        _news = news;
+        _logger = logger;
     }
 
     // GET: api/Feed — Main bloomscroll feed (paginated, with sub-algorithm filtering)
@@ -126,6 +133,62 @@ public class FeedController : ControllerBase
             .FirstAsync(p => p.FeedPostID == post.FeedPostID);
 
         return CreatedAtAction(nameof(GetById), new { id = post.FeedPostID }, await MapToSummary(saved));
+    }
+
+    /// <summary>Shares current public article content as the signed-in author or editor, independently of article saves.</summary>
+    [Authorize, HttpPost("articles")]
+    [ProducesResponseType<FeedPostSummaryDTO>(StatusCodes.Status201Created)]
+    [ProducesResponseType<ProblemDetails>(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<FeedPostSummaryDTO>> ShareArticle(ShareArticleRequest request, CancellationToken cancellationToken)
+    {
+        var claim = User.FindFirstValue(ClaimTypes.NameIdentifier) ?? User.FindFirstValue("sub");
+        if (!int.TryParse(claim, out var userId) || userId <= 0) return Unauthorized();
+        if (string.IsNullOrWhiteSpace(request.Body) || request.Body.Length > 5000
+            || request.EntityID <= 0 || request.EntityType is not ("News" or "Blog"))
+            return Problem(statusCode: 400, title: "Choose an article and enter a Post Body of 1-5000 characters.");
+        var account = await _context.Users.FirstOrDefaultAsync(user => user.UserID == userId, cancellationToken);
+        if (account == null || account.MembershipBanned || account.IsModerationBlocked) return Forbid();
+        try
+        {
+            string path;
+            if (request.EntityType == "News")
+            {
+                await _news.GetWorkspaceAsync(User, request.EntityID, cancellationToken);
+                var article = await _news.GetAsync(request.EntityID, null, cancellationToken);
+                path = $"/news/{Uri.EscapeDataString(article.Story.Path)}";
+            }
+            else
+            {
+                var article = await _context.Blogs.AsNoTracking().FirstOrDefaultAsync(
+                    blog => blog.BlogID == request.EntityID && blog.StatusID == BlogStatus.Published, cancellationToken);
+                if (article == null) return NotFound();
+                if (article.UserID != userId && !User.IsInRole("admin") && !User.HasClaim("roles", "admin")
+                    && !User.IsInRole("staff") && !User.HasClaim("roles", "staff") && !User.HasClaim("permissions", "blog:update"))
+                    return Forbid();
+                path = $"/blogs/{Uri.EscapeDataString(article.Path)}";
+            }
+            var post = new FeedPost
+            {
+                AuthorUserID = userId, Author = account, PostType = $"Share{request.EntityType}",
+                Body = request.Body.Trim(), Body_Plaintext = request.Body.Trim(),
+                SharedEntityType = request.EntityType, SharedEntityID = request.EntityID, SharedURL = path,
+            };
+            _context.Set<FeedPost>().Add(post);
+            await _context.SaveChangesAsync(cancellationToken);
+            return CreatedAtAction(nameof(GetById), new { id = post.FeedPostID }, await MapToSummary(post));
+        }
+        catch (NewsRequestException exception)
+        {
+            _logger.LogWarning("Article share rejected: {Status} {Reason}", exception.StatusCode, exception.Message);
+            return Problem(statusCode: exception.StatusCode, title: exception.Message);
+        }
+        catch (DbUpdateException exception)
+        {
+            _logger.LogError(exception, "Failed to share article to feed.");
+            return Problem(statusCode: 500, title: "Unable to post to the feed.");
+        }
     }
 
     // DELETE: api/Feed/{id}
@@ -294,6 +357,8 @@ public class FeedController : ControllerBase
         var commentCount = await _context.Comments
             .CountAsync(c => c.TargetType == CommentTargetType.FeedPost && c.TargetId == post.FeedPostID && !c.IsDeleted);
 
+        var isArticle = string.Equals(post.SharedEntityType, "News", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(post.SharedEntityType, "Blog", StringComparison.OrdinalIgnoreCase);
         return new FeedPostSummaryDTO
         {
             FeedPostID = post.FeedPostID,
@@ -309,7 +374,7 @@ public class FeedController : ControllerBase
             Body_Plaintext = post.Body_Plaintext,
             SharedEntityType = post.SharedEntityType,
             SharedEntityID = post.SharedEntityID,
-            SharedURL = sharedUrl,
+            SharedURL = isArticle ? null : sharedUrl,
             SharedEntityPreview = sharedPreview,
             PictureID = post.PictureID,
             PictureURL = post.Picture?.URL,
@@ -322,6 +387,51 @@ public class FeedController : ControllerBase
 
     private async Task<object?> BuildSharedPreview(string entityType, int entityId)
     {
+        if (string.Equals(entityType, "News", StringComparison.OrdinalIgnoreCase))
+        {
+            try
+            {
+                var detail = await _news.GetAsync(entityId, null, HttpContext.RequestAborted);
+                return new
+                {
+                    type = "News", news = detail.Story,
+                    images = detail.GalleryItems.Where(item => item.PictureID.HasValue && item.Url != null)
+                        .Where(item => item.PictureID != detail.Story.CoverPic?.PictureID).Take(4)
+                        .Select(item => new { url = item.Url, alt = item.Caption }),
+                };
+            }
+            catch (NewsRequestException exception) when (exception.StatusCode == 404)
+            {
+                return new { type = "News", unavailable = true, title = "This news article is no longer available." };
+            }
+        }
+
+        if (string.Equals(entityType, "Blog", StringComparison.OrdinalIgnoreCase))
+        {
+            var blog = await _context.Blogs.AsNoTracking().Include(item => item.CoverPic)
+                .Include(item => item.User).ThenInclude(user => user.ProfilePic)
+                .Include(item => item.Gallery!).ThenInclude(gallery => gallery.GalleryItems).ThenInclude(item => item.Picture)
+                .FirstOrDefaultAsync(item => item.BlogID == entityId && item.StatusID == BlogStatus.Published);
+            if (blog == null)
+                return new { type = "Blog", unavailable = true, title = "This blog article is no longer available." };
+            return new
+            {
+                type = "Blog",
+                blog = new
+                {
+                    blog.BlogID, title = StripHtml(blog.Title), byline = StripHtml(blog.Byline), blog.Path, blog.Created,
+                    coverPic = blog.CoverPic == null ? null : new { url = blog.CoverPic.URL, altText = blog.CoverPic.AltText },
+                    image = blog.CoverPic?.URL ?? blog.Gallery?.GalleryItems.OrderBy(item => item.SortOrder)
+                        .FirstOrDefault(item => item.Picture != null)?.Picture?.URL,
+                    user = new { username = blog.User?.Username, preferredName = blog.User?.PreferredName,
+                        profilePic = new { url = blog.User?.ProfilePic?.URL } },
+                },
+                images = blog.Gallery?.GalleryItems.Where(item => item.Picture != null && item.PictureID != blog.CoverPicID)
+                    .OrderBy(item => item.SortOrder).Take(4)
+                    .Select(item => new { url = item.Picture!.URL, alt = item.CaptionOverride ?? item.Picture.AltText }),
+            };
+        }
+
         if (string.Equals(entityType, "Listing", StringComparison.OrdinalIgnoreCase))
         {
             var listing = await _context.Listings.AsNoTracking().Include(l => l.CoverPic).Include(l => l.Artist)

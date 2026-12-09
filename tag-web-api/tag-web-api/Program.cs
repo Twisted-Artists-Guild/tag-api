@@ -77,6 +77,7 @@ Console.WriteLine(textprefix + "Controllers added to the service container (Came
 
 builder.Services.AddDbContext<TAGDBContext>(options =>
     options.UseNpgsql(dbConnectionString));
+builder.Services.AddScoped<INewsService, NewsService>();
 Console.WriteLine(textprefix + "Database context configured with PostgreSQL.");
 
 Microsoft.IdentityModel.Logging.IdentityModelEventSource.ShowPII = true;
