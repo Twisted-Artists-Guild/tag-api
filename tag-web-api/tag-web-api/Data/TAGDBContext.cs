@@ -49,6 +49,10 @@ namespace TAGWEBAPI.Data
         public DbSet<EventOccurrence> EventOccurrences { get; set; }
 
         public DbSet<EventTicketType> EventTicketTypes { get; set; }
+        public DbSet<BusinessEntity> BusinessEntities { get; set; }
+        public DbSet<BusinessTaxId> BusinessTaxIds { get; set; }
+        public DbSet<CountryBusinessProfile> CountryBusinessProfiles { get; set; }
+        public DbSet<CountryTaxIdType> CountryTaxIdTypes { get; set; }
 
         public DbSet<EventTicket> EventTickets { get; set; }
 
@@ -242,6 +246,10 @@ namespace TAGWEBAPI.Data
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventHostConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventOccurrenceConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketTypeConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessEntityConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessTaxIdConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.CountryBusinessProfileConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.CountryTaxIdTypeConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketTransactionConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketInventoryConfiguration());
