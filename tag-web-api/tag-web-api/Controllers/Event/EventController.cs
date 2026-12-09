@@ -368,7 +368,21 @@ namespace TAGWEBAPI.Controllers
         // private until it is published.
         [HttpPost("venue/{venueId:int}")]
         [Authorize]
-        public async Task<IActionResult> CreateVenueEvent(int venueId, [FromBody] EventDetailsRequest request)
+        public Task<IActionResult> CreateVenueEvent(int venueId, [FromBody] EventDetailsRequest request) => CreateDraftAsync(null, venueId, request);
+
+        // Creates a draft owned by an artist at a public venue the artist chooses (the venue is in the body). Only the artist's
+        // users (or staff) can do this. The draft stays private until it is published.
+        [HttpPost("artist/{artistId:int}")]
+        [Authorize]
+        public Task<IActionResult> CreateArtistEvent(int artistId, [FromBody] ArtistEventDetailsRequest request) =>
+            request == null
+                ? Task.FromResult<IActionResult>(BadRequest(new { message = "Send the event details." }))
+                : CreateDraftAsync(artistId, request.VenueID, request);
+
+        // Every event of an artist, in any state, for the artist's users and staff.
+        [HttpGet("artist/{artistId:int}/manage")]
+        [Authorize]
+        public async Task<ActionResult<IEnumerable<object>>> GetArtistEventsForManagement(int artistId)
         {
             var userId = VenueAccess.GetUserId(User);
             if (userId == null)
@@ -376,7 +390,32 @@ namespace TAGWEBAPI.Controllers
                 return Unauthorized();
             }
 
-            var denied = await CheckCanHostAsync(null, venueId, userId.Value);
+            if (!await ArtistAccess.CanManageAsync(_context, artistId, userId.Value))
+            {
+                return Forbidden("You are not allowed to manage the events of this artist.");
+            }
+
+            var events = await _context.Events
+                .Where(e => e.ArtistID == artistId)
+                .OrderByDescending(e => e.StartTime)
+                .Take(MaxManageListSize)
+                .Include(e => e.Artist)
+                .Include(e => e.Venue)
+                .Include(e => e.LogoPic)
+                .ToListAsync();
+
+            return Ok(events.Select(e => MapEventForApi(e, true)));
+        }
+
+        private async Task<IActionResult> CreateDraftAsync(int? artistId, int venueId, EventDetailsRequest request)
+        {
+            var userId = VenueAccess.GetUserId(User);
+            if (userId == null)
+            {
+                return Unauthorized();
+            }
+
+            var denied = await CheckCanHostAsync(artistId, venueId, userId.Value);
             if (denied != null)
             {
                 return denied;
@@ -390,7 +429,7 @@ namespace TAGWEBAPI.Controllers
 
             var venueEvent = new Event
             {
-                ArtistID = null,
+                ArtistID = artistId,
                 VenueID = venueId,
                 StatusID = EventStatus.Draft,
                 Path = await UniquePathAsync(request.Title!),
@@ -1213,6 +1252,12 @@ namespace TAGWEBAPI.Controllers
 
         // Leave this out for an event the venue hosts itself.
         public int? ArtistID { get; set; }
+    }
+
+    public class ArtistEventDetailsRequest : EventDetailsRequest
+    {
+        // The public venue the artist's event takes place at.
+        public int VenueID { get; set; }
     }
 
     public class EventDetailsRequest

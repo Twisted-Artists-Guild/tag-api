@@ -706,6 +706,80 @@ public class VenueEventTests
     }
 
     [Fact]
+    public async Task AnArtistsUsersCanCreateAndRunAnArtistEventAtAPublicVenue()
+    {
+        var options = await SeedAsync(nameof(AnArtistsUsersCanCreateAndRunAnArtistEventAtAPublicVenue));
+        await using var context = new TAGDBContext(options);
+        var request = new ArtistEventDetailsRequest
+        {
+            VenueID = UnownedVenue, Title = "Studio Show", Description = "<p>Come and see.</p>", PointOfContact = "me@example.com",
+            StartTime = DateTime.UtcNow.AddDays(10), EndTime = DateTime.UtcNow.AddDays(10).AddHours(3),
+        };
+
+        var created = Assert.IsType<CreatedAtActionResult>(await Controller(context, ArtistUserId).CreateArtistEvent(ArtistId, request));
+        Assert.Equal("Draft", Prop(created.Value, "Status"));
+        Assert.Equal(ArtistId, Prop(created.Value, "ArtistID"));
+        Assert.Equal(UnownedVenue, Prop(created.Value, "VenueID"));
+        var id = (int)Prop(created.Value, "EventID")!;
+
+        // It is a draft: private to the artist's users, then public once published.
+        Assert.Equal(404, Status((await Controller(context, null).GetEvent(id)).Result));
+        Assert.Equal(200, Status(await Controller(context, ArtistUserId).PublishEvent(id)));
+        Assert.Equal(200, Status((await Controller(context, null).GetEvent(id)).Result));
+
+        // The venue's owners can see it but not run it.
+        Assert.Equal(403, Status(await Controller(context, VenueOwnerId).CancelEvent(id)));
+        Assert.Equal(200, Status(await Controller(context, ArtistUserId).CancelEvent(id)));
+    }
+
+    [Fact]
+    public async Task ArtistEventsAreRefusedForStrangersAndBadVenues()
+    {
+        var options = await SeedAsync(nameof(ArtistEventsAreRefusedForStrangersAndBadVenues));
+        await using var context = new TAGDBContext(options);
+        ArtistEventDetailsRequest At(int venue)
+        {
+            var request = new ArtistEventDetailsRequest { VenueID = venue };
+            var valid = ValidRequest();
+            request.Title = valid.Title;
+            request.Description = valid.Description;
+            request.PointOfContact = valid.PointOfContact;
+            request.StartTime = valid.StartTime;
+            request.EndTime = valid.EndTime;
+            return request;
+        }
+
+        Assert.Equal(401, Status(await Controller(context, null).CreateArtistEvent(ArtistId, At(UnownedVenue))));
+        Assert.Equal(403, Status(await Controller(context, StrangerId).CreateArtistEvent(ArtistId, At(UnownedVenue))));
+        Assert.Equal(403, Status(await Controller(context, ArtistUserId).CreateArtistEvent(OtherArtistId, At(UnownedVenue))));
+        Assert.Equal(400, Status(await Controller(context, ArtistUserId).CreateArtistEvent(ArtistId, At(OtherOwnersDraftVenue))));
+        Assert.Equal(400, Status(await Controller(context, ArtistUserId).CreateArtistEvent(ArtistId, At(999))));
+        Assert.Equal(400, Status(await Controller(context, ArtistUserId).CreateArtistEvent(ArtistId, At(0))));
+        Assert.Equal(201, Status(await Controller(context, StaffId).CreateArtistEvent(ArtistId, At(UnownedVenue))));
+        Assert.Empty(await context.Events.Where(e => e.ArtistID == OtherArtistId).ToListAsync());
+    }
+
+    [Fact]
+    public async Task TheArtistEventListShowsOnlyThatArtistsEventsToItsUsers()
+    {
+        var options = await SeedAsync(nameof(TheArtistEventListShowsOnlyThatArtistsEventsToItsUsers));
+        await AddEventAsync(options, ArtistId, EventStatus.Draft, UnownedVenue, "Mine Draft");
+        await AddEventAsync(options, ArtistId, EventStatus.Published, UnownedVenue, "Mine Public");
+        await AddEventAsync(options, OtherArtistId, EventStatus.Published, UnownedVenue, "Theirs");
+        await AddEventAsync(options, null, EventStatus.Published, OwnedVenue, "Venue hosted");
+        await using var context = new TAGDBContext(options);
+
+        var ok = Assert.IsType<OkObjectResult>((await Controller(context, ArtistUserId).GetArtistEventsForManagement(ArtistId)).Result);
+        var titles = ((IEnumerable<object>)ok.Value!).Select(item => (string)Prop(item, "Title")!).OrderBy(t => t).ToList();
+        Assert.Equal(new[] { "Mine Draft", "Mine Public" }, titles);
+
+        Assert.Equal(403, Status((await Controller(context, StrangerId).GetArtistEventsForManagement(ArtistId)).Result));
+        Assert.Equal(403, Status((await Controller(context, ArtistUserId).GetArtistEventsForManagement(OtherArtistId)).Result));
+        Assert.Equal(401, Status((await Controller(context, null).GetArtistEventsForManagement(ArtistId)).Result));
+        Assert.Equal(200, Status((await Controller(context, StaffId).GetArtistEventsForManagement(OtherArtistId)).Result));
+    }
+
+    [Fact]
     public async Task TheSlugEndpoints_NeedPermissionToo()
     {
         var options = await SeedAsync(nameof(TheSlugEndpoints_NeedPermissionToo));

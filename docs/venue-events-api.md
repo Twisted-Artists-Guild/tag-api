@@ -115,6 +115,8 @@ log row (`event=host`).
 | `GET /api/event?venueId=&upcoming=&limit=` | Anyone | Published events only (from #334) |
 | `GET /api/event/{id}` | Anyone for public events | A draft or an event in review is only returned to its managers (404 for everyone else) |
 | `GET /api/event/venue/{venueId}/manage` | The venue's owners, staff | The venue's own events in any state, other people's events once published, newest first, at most 200. Staff also see blocked events |
+| `POST /api/event/artist/{artistId}` | The artist's users, staff | Creates an **artist-owned draft** at a public venue chosen in the body (`venueID`, plus the same details as the venue version). 403 for anyone else, 400 for a venue that doesn't exist or isn't public. The artist's users then edit, publish, cancel and run it like any event; the venue's owners can only view it |
+| `GET /api/event/artist/{artistId}/manage` | The artist's users, staff | The artist's events in any state, newest first |
 | `POST /api/event/venue/{venueId}` | The venue's owners, staff | Creates a venue-hosted **draft**. Needs `title`, `startTime`, `endTime`. The path is made from the title and made unique |
 | `PUT /api/event/{id}/details` | Event managers | Changes only the fields that are sent |
 | `POST /api/event` | Signed-in, see below | Creates an event. With no `artistID` it is venue-hosted. Non-staff events always start as drafts |
@@ -419,6 +421,12 @@ optional, adds the ticket columns to both, and creates `EventTicketInventory`, `
 **Sample data (optional, for testing):** `sql_scripts/424_sample_events.sql` adds six `sample-event-*` events at the sample venues from
 `335_sample_venues.sql` (one-time, weekly recurring, paid tiers, not yet on sale, draft, cancelled). Run it after 420 to 424. Take them
 out, with any tickets bought for them, using `424_sample_events_remove.sql`. Both are safe to run again.
+
+**Sample activity (optional, for testing everything after buying):** `sql_scripts/441_sample_event_activity.sql` (after 420 to 427 and 440) adds six
+`sample-activity-*` events with sold tickets, check-ins, no-shows, a refunded ticket, paid orders with fees, a failed ledger posting, event roles and
+notifications (plus two artist-owned events for Art by Em and Queen City Cirque, shown on their profiles): a past concert and workshop (analytics, repeat attendee), one starting in 25 minutes and one in 23.5 hours (reminders, check-in),
+a sold-out show, and a paid upcoming event (Stripe test checkout). Take it out with `441_sample_event_activity_remove.sql`; run remove then add again
+to refresh the times. Never run either on production.
 
 Run `sql_scripts/425_ticket_identifier.sql` (story #425, after 424). It adds `EventTickets.TicketIdentifier`, fills it in for tickets issued
 before, and makes it unique. Safe to run again.

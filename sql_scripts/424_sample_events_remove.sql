@@ -18,6 +18,17 @@ CREATE TEMP TABLE _sample_orders ON COMMIT DROP AS
     SELECT DISTINCT order_id FROM public.order_items WHERE event_ticket_type_id IN (SELECT "EventTicketTypeID" FROM _sample_types);
 
 DELETE FROM public."EventTicketTransactions" WHERE "EventID" IN (SELECT "EventID" FROM _sample_events);
+
+-- Added with stories #426, #427 and #440; skipped when those tables don't exist yet.
+DO $$
+BEGIN
+    IF to_regclass('public."CheckIns"') IS NOT NULL THEN
+        DELETE FROM public."CheckIns" WHERE "EventID" IN (SELECT "EventID" FROM _sample_events);
+    END IF;
+    IF to_regclass('public."TicketPayments"') IS NOT NULL THEN
+        DELETE FROM public."TicketPayments" WHERE "OrderID" IN (SELECT order_id FROM _sample_orders);
+    END IF;
+END $$;
 DELETE FROM public."EventTickets" WHERE "EventID" IN (SELECT "EventID" FROM _sample_events);
 DELETE FROM public.order_items WHERE event_ticket_type_id IN (SELECT "EventTicketTypeID" FROM _sample_types);
 DELETE FROM public.orders o WHERE o.id IN (SELECT order_id FROM _sample_orders)
