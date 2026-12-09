@@ -214,11 +214,13 @@ public class LogoControllerTests
     public async Task GetVenueById_PreservesOptionalContacts(int? externalLinkID, int? phoneContactID)
     {
         await using var context = CreateContext($"{nameof(GetVenueById_PreservesOptionalContacts)}-{externalLinkID}-{phoneContactID}");
+        context.Addresses.Add(new Address { AddressID = 1, AddressLine1 = "1 Main St", City = "Atlanta", Country = "USA" });
         context.Venues.Add(new Venue
         {
             VenueID = 6,
             Name = "Venue profile",
             AddressID = 1,
+            IsPublished = true,
             PhoneContactID = phoneContactID,
             ExternalLinkID = externalLinkID,
         });
