@@ -194,6 +194,57 @@ public class BusinessEntityTests
     }
 
     [Fact]
+    public void PaymentPreferencesAreCheckedAndEmptyMeansNotSet()
+    {
+        Assert.Empty(BusinessValidator.ValidatePayment(null, null, null, null));
+        Assert.Empty(BusinessValidator.ValidatePayment("Band LLC", "Business", "bank_transfer", "cad"));
+        Assert.Equal(4, BusinessValidator.ValidatePayment(new string('x', 201), "Robot", "BARTER", "XYZ").Count);
+    }
+
+    [Fact]
+    public async Task PaymentPreferencesAreSavedNormalizedAndRecipientMustBeAnOwnerOfThisBusiness()
+    {
+        var options = await SeededProfilesAsync(nameof(PaymentPreferencesAreSavedNormalizedAndRecipientMustBeAnOwnerOfThisBusiness));
+        await using var context = new TAGDBContext(options);
+        var controller = Controller(context, 7);
+
+        var created = await controller.Create(Request() with { PayeeName = " Band LLC ", PayeeType = "Business", PreferredPaymentMethod = "wire", SettlementCurrency = "cad" });
+        var dto = Assert.IsType<BusinessDto>(Assert.IsType<CreatedAtActionResult>(created.Result).Value);
+        Assert.Equal(("Band LLC", "Business", "WIRE", "CAD"), (dto.PayeeName, dto.PayeeType, dto.PreferredPaymentMethod, dto.SettlementCurrency));
+        Assert.Null(dto.PaymentRecipientPersonId);
+
+        Assert.IsType<BadRequestObjectResult>((await controller.Create(Request() with { PreferredPaymentMethod = "BARTER" })).Result);
+        Assert.IsType<BadRequestObjectResult>((await controller.Create(Request() with { PaymentRecipientPersonId = 1 })).Result);
+
+        context.BusinessEntities.Add(new BusinessEntity { BusinessEntityID = 50, LegalName = "Other", Country = "US", StructureCode = "LLC", CreatedByUserID = 7 });
+        context.BusinessPeople.AddRange(
+            new BusinessPerson { BusinessPersonID = 1, BusinessEntityID = dto.BusinessEntityID, DisplayName = "Owner Pat" },
+            new BusinessPerson { BusinessPersonID = 2, BusinessEntityID = dto.BusinessEntityID, DisplayName = "Employee Sam" },
+            new BusinessPerson { BusinessPersonID = 3, BusinessEntityID = 50, DisplayName = "Elsewhere Owner" });
+        context.BusinessOwnerships.AddRange(
+            new BusinessOwnership { BusinessPersonID = 1, Role = "Partner", EffectiveDate = new DateOnly(2024, 1, 1) },
+            new BusinessOwnership { BusinessPersonID = 3, Role = "Partner", EffectiveDate = new DateOnly(2024, 1, 1) });
+        await context.SaveChangesAsync();
+
+        Assert.IsType<BadRequestObjectResult>((await controller.Update(dto.BusinessEntityID, Request(null) with { PaymentRecipientPersonId = 2 })).Result);
+        Assert.IsType<BadRequestObjectResult>((await controller.Update(dto.BusinessEntityID, Request(null) with { PaymentRecipientPersonId = 3 })).Result);
+        var updated = await controller.Update(dto.BusinessEntityID, Request(null) with { PaymentRecipientPersonId = 1 });
+        Assert.Equal(1, Assert.IsType<BusinessDto>(Assert.IsType<OkObjectResult>(updated.Result).Value).PaymentRecipientPersonId);
+    }
+
+    [Fact]
+    public async Task OptionsListTheAcceptedPaymentValues()
+    {
+        var options = CreateOptions(nameof(OptionsListTheAcceptedPaymentValues));
+        await using var context = new TAGDBContext(options);
+        var result = Controller(context, 7).GetPaymentOptions();
+        var value = Assert.IsType<PaymentOptionsDto>(Assert.IsType<OkObjectResult>(result.Result).Value);
+        Assert.Contains("CAD", value.Currencies);
+        Assert.Contains("Individual", value.PayeeTypes);
+        Assert.Contains("WIRE", value.PaymentMethods);
+    }
+
+    [Fact]
     public async Task UpdateKeepsBlankTaxIdsReplacesNewOnesAndRemovesOmittedOnes()
     {
         var options = await SeededProfilesAsync(nameof(UpdateKeepsBlankTaxIdsReplacesNewOnesAndRemovesOmittedOnes));

@@ -165,6 +165,29 @@ public class BusinessPeopleTests
     }
 
     [Fact]
+    public async Task RemovingTheDesignatedRecipientOrTheirLastOwnershipClearsTheDesignation()
+    {
+        var options = await SeedAsync(nameof(RemovingTheDesignatedRecipientOrTheirLastOwnershipClearsTheDesignation));
+        await using var context = new TAGDBContext(options);
+        var controller = Controller(context, Creator);
+        var first = Dto(await controller.Add(1, new AddBusinessPersonRequest(null, "A", null, null)));
+        var second = Dto(await controller.Add(1, new AddBusinessPersonRequest(null, "B", null, null)));
+        var firstOwnership = Dto(await controller.AddOwnership(1, first.PersonId, Owner(10))).Ownerships.Single();
+        Dto(await controller.AddOwnership(1, second.PersonId, Owner(10)));
+        var business = await context.BusinessEntities.SingleAsync();
+
+        business.PaymentRecipientPersonID = first.PersonId;
+        await context.SaveChangesAsync();
+        Dto(await controller.RemoveOwnership(1, first.PersonId, firstOwnership.OwnershipId));
+        Assert.Null((await context.BusinessEntities.SingleAsync()).PaymentRecipientPersonID);
+
+        business.PaymentRecipientPersonID = second.PersonId;
+        await context.SaveChangesAsync();
+        Assert.IsType<NoContentResult>(await controller.Remove(1, second.PersonId));
+        Assert.Null((await context.BusinessEntities.SingleAsync()).PaymentRecipientPersonID);
+    }
+
+    [Fact]
     public async Task AdministratorsSeeTheBusinessInTheirList()
     {
         var options = await SeedAsync(nameof(AdministratorsSeeTheBusinessInTheirList));
