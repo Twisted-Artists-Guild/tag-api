@@ -6,10 +6,11 @@ namespace TAGWEBAPI.Controllers
 {
     using Microsoft.EntityFrameworkCore;
     using TAGWEBAPI.Data;
+    using TAGWEBAPI.Services;
 
     /// <summary>
-    /// What a user may do with a business. Staff and the person who created the business can manage it. Ownership or
-    /// employment never grants access by itself; administrator roles will be added with the people stories.
+    /// What a user may do with a business. Staff, the person who created the business, and TAG members given the Administrator
+    /// role can manage it. Ownership or employment never grants access by itself.
     /// </summary>
     public static class BusinessAccess
     {
@@ -20,10 +21,19 @@ namespace TAGWEBAPI.Controllers
                 .AnyAsync(b => b.BusinessEntityID == businessId && b.CreatedByUserID == userId);
         }
 
+        public static Task<bool> IsAdministratorAsync(TAGDBContext context, int businessId, int userId)
+        {
+            return context.BusinessPeople
+                .AsNoTracking()
+                .AnyAsync(p => p.BusinessEntityID == businessId && p.UserID == userId
+                    && p.Roles.Any(r => r.RoleCode == BusinessPeopleValidator.AdministratorRole));
+        }
+
         public static async Task<bool> CanManageAsync(TAGDBContext context, int businessId, int userId)
         {
             return await VenueAccess.IsStaffAsync(context, userId).ConfigureAwait(false)
-                || await IsCreatorAsync(context, businessId, userId).ConfigureAwait(false);
+                || await IsCreatorAsync(context, businessId, userId).ConfigureAwait(false)
+                || await IsAdministratorAsync(context, businessId, userId).ConfigureAwait(false);
         }
     }
 }

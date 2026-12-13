@@ -46,5 +46,39 @@ between 1800 and today.
 - `BusinessValidator.Validate` checks country, structure, status, lengths and tax identifiers against the profile tables.
 - `BusinessTaxIdProtector` encrypts tax identifiers with ASP.NET Data Protection. Never log a tax identifier or return the decrypted
   value to someone who cannot manage the business.
-- `BusinessAccess.CanManageAsync`: staff (`Users.Moderator`) or the creator. Ownership and employment never grant access by
-  themselves; administrator roles are added with the people story.
+- `BusinessAccess.CanManageAsync`: staff (`Users.Moderator`), the creator, or a TAG member holding the `ADMINISTRATOR` role on the
+  business. Ownership and employment never grant access by themselves.
+
+## People (tag-web#485)
+
+Script `sql_scripts/443_business_people.sql` (idempotent; `443_business_people_remove.sql` is local only) adds:
+
+| Table | Purpose |
+|---|---|
+| `BusinessPeople` | A person of one business: a TAG member (`UserID`) or an external contact (`DisplayName`, `Email`, `Phone`). A member appears once per business. |
+| `BusinessOwnerships` | Role, optional `OwnershipPercent` (0 to 100), `EffectiveDate`, optional `EndDate`. |
+| `BusinessEmployments` | `Status` (Active, Inactive, Pending, Former), `JobTitle`, `HireDate`, `EndDate`. |
+| `BusinessRoles` | Administrative roles by code, one row per role. |
+
+Ownership, employment and roles are independent rows of the same person, so one person can hold all three. Roles, statuses and job
+titles are text, so new values need no schema change. The `ExternalContacts` table of the issue is `BusinessPeople` with no `UserID`.
+
+Endpoints, all under `api/Business/{businessId}/people` and only for people who can manage the business (others get 404; the
+caller always comes from the token):
+
+| Endpoint | Behavior |
+|---|---|
+| `GET` | People with ownerships, employments and roles, plus the allowed ownership roles, employment statuses and role codes. |
+| `POST` | Add a member (`{ userId }`) or an external contact (`{ displayName, email, phone }`). A member can be added once. |
+| `PUT /{personId}` | Edit an external contact. Members' details come from their account. |
+| `DELETE /{personId}` | Remove a person and everything attached to them. |
+| `POST /{personId}/ownerships`, `PUT` and `DELETE /{personId}/ownerships/{id}` | Ownership role, optional percent, dates. |
+| `POST /{personId}/employments`, `PUT` and `DELETE /{personId}/employments/{id}` | Status, job title, dates. |
+| `PUT /{personId}/roles` | Replace the roles with `{ roles: [...] }`. Only members can be `ADMINISTRATOR`. |
+
+Rules: the ownership percentages of **active** ownerships (no end date, or an end date not yet passed) of one business cannot add up
+to more than 100; end dates cannot precede start dates; email and phone are format checked. Members are shown by username only, never
+by email or phone. `GET /api/Business` also lists businesses the caller administers.
+
+Ownership roles: Business Owner, Partner, Shareholder, Member, Managing Member, Corporate Officer. Role codes: ADMINISTRATOR, MANAGER,
+AUTHORIZED_REPRESENTATIVE, OFFICER, DIRECTOR, CONTRACTOR, EMPLOYEE, BOOKING_MANAGER, VENUE_MANAGER, FINANCIAL_MANAGER, OTHER.
