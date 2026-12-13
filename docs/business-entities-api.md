@@ -41,7 +41,39 @@ Business endpoints (signed in; the caller always comes from the token):
 Tax identifiers are returned as `typeCode`, `region` and `lastFour` only; the full value is never returned. Formation date must be
 between 1800 and today.
 
-## Rules for later stories
+## Links to artists and venues (tag-web#486)
+
+Script `sql_scripts/444_business_links.sql` (idempotent; `444_business_links_remove.sql` is local only) adds `BusinessEntityArtists` and
+`BusinessEntityVenues`: many to many, unique per pair, cascade-deleted with the business, artist or venue. `Source` is NULL for links
+people make and `'backfill'` for links made by script 445.
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /api/Business/{businessId}/links` | Artists (`artistId`, `title`, `path`) and venues (`venueId`, `name`) linked to the business. Business managers only. |
+| `GET /api/Business/for-artist/{artistId}` and `for-venue/{venueId}` | Businesses linked to the artist or venue (`businessEntityId`, `name`, `status`, `canManage`). Only the name is shown; details stay with the business's managers. Artist or venue managers only. |
+| `POST /api/Business/{businessId}/artists/{artistId}` and `.../venues/{venueId}` | Link. The caller must manage **both** the business and the artist or venue, so nobody can attach to someone else's. Linking twice returns 204. |
+| `DELETE` on the same URLs | Unlink. Allowed for managers of **either** side, so an artist or venue can leave a business it does not control. |
+
+Everyone else gets 404. Managing an artist means staff or a row in `Linker_UserToArtist`, the rule the other artist endpoints use.
+Managing a venue is `VenueAccess.CanManageAsync`.
+
+### Backfilling the old artist fields
+
+`Artists.BusinessEntityType`, `IsFormallyIncorporated` and `IncorporatedYear` stay in the database and are now **legacy**: the artist
+form no longer requires them and labels them as legacy. `sql_scripts/445_business_backfill_from_artists.sql` is a **data script**, run
+it only when you intend to, after 442 and 444. It creates one business per artist that has a `BusinessEntityType`, no business link
+yet and a linked user, created by that user (an Owner if there is one), and links it with `Source = 'backfill'`.
+
+| Old value | New structure |
+|---|---|
+| `sole-proprietorship`, `partnership` | Sole Proprietorship, Partnership |
+| `nonprofit` | Nonprofit Corporation |
+| `llc` | LLC (US); Other (Canada) |
+| `corporation`, `other`, anything else | Other, because "corporation" does not say which kind, and no one should get a tax classification they did not pick |
+
+Country comes from `Artists.Country`: empty, US or United States gives US; Canada gives CA; **any other country is skipped**. Business
+names are the artist title, and nothing is written to the old columns. Safe to re-run (artists that already have a link are skipped).
+`445_business_backfill_from_artists_remove.sql` deletes the businesses it created, but keeps one that has since gained other links or people.
 
 - `BusinessValidator.Validate` checks country, structure, status, lengths and tax identifiers against the profile tables.
 - `BusinessTaxIdProtector` encrypts tax identifiers with ASP.NET Data Protection. Never log a tax identifier or return the decrypted

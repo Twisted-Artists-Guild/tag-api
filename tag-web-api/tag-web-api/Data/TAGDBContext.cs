@@ -57,6 +57,8 @@ namespace TAGWEBAPI.Data
         public DbSet<BusinessOwnership> BusinessOwnerships { get; set; }
         public DbSet<BusinessEmployment> BusinessEmployments { get; set; }
         public DbSet<BusinessRole> BusinessRoles { get; set; }
+        public DbSet<BusinessEntityArtist> BusinessEntityArtists { get; set; }
+        public DbSet<BusinessEntityVenue> BusinessEntityVenues { get; set; }
 
         public DbSet<EventTicket> EventTickets { get; set; }
 
@@ -258,6 +260,8 @@ namespace TAGWEBAPI.Data
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessOwnershipConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessEmploymentConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessRoleConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessEntityArtistConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessEntityVenueConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketTransactionConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.EventTicketInventoryConfiguration());

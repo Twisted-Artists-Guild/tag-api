@@ -35,5 +35,13 @@ namespace TAGWEBAPI.Controllers
                 || await IsCreatorAsync(context, businessId, userId).ConfigureAwait(false)
                 || await IsAdministratorAsync(context, businessId, userId).ConfigureAwait(false);
         }
+
+        /// <summary>Staff, or a user linked to the artist. This is the same rule the other artist endpoints use.</summary>
+        public static async Task<bool> CanManageArtistAsync(TAGDBContext context, int artistId, int userId)
+        {
+            return await VenueAccess.IsStaffAsync(context, userId).ConfigureAwait(false)
+                || await context.Set<TAGWEBAPI.Models.Linker_UserToArtist>().AsNoTracking()
+                    .AnyAsync(l => l.ArtistID == artistId && l.UserID == userId).ConfigureAwait(false);
+        }
     }
 }
