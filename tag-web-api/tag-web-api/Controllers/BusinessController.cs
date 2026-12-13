@@ -43,7 +43,7 @@ public class BusinessController : ControllerBase
             structures.Where(s => s.Country == country).Select(s => new StructureDto(s.StructureCode, s.Label)).ToList(),
             taxTypes.Where(t => t.Country == country).Select(t => new TaxIdTypeDto(t.Code, t.Label, t.Example, t.RequiresRegion)).ToList())));
     }
-    /// <summary>The businesses the caller created. Tax identifiers are masked to their last four characters.</summary>
+    /// <summary>The businesses the caller created or administers. Tax identifiers are masked to their last four characters.</summary>
     [HttpGet]
     public async Task<ActionResult<IEnumerable<BusinessDto>>> GetMine()
     {
@@ -55,7 +55,9 @@ public class BusinessController : ControllerBase
 
         var businesses = await this.context.BusinessEntities.AsNoTracking()
             .Include(b => b.TaxIds)
-            .Where(b => b.CreatedByUserID == userId)
+            .Where(b => b.CreatedByUserID == userId
+                || this.context.BusinessPeople.Any(p => p.BusinessEntityID == b.BusinessEntityID && p.UserID == userId
+                    && p.Roles.Any(r => r.RoleCode == BusinessPeopleValidator.AdministratorRole)))
             .OrderBy(b => b.LegalName)
             .Take(MaxListSize)
             .ToListAsync();
