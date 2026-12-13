@@ -114,10 +114,106 @@ public class BusinessEntityTests
         }
 
         await using var context = new TAGDBContext(options);
-        var result = await new BusinessController(context).GetProfiles();
+        var result = await new BusinessController(context, new BusinessTaxIdProtector(new EphemeralDataProtectionProvider())).GetProfiles();
         var profiles = Assert.IsAssignableFrom<IEnumerable<CountryProfileDto>>(Assert.IsType<OkObjectResult>(result.Result).Value).ToList();
         Assert.Equal(new[] { "CA", "US" }, profiles.Select(p => p.Country));
         Assert.Single(profiles.Single(p => p.Country == "US").Structures);
         Assert.Equal(2, profiles.Single(p => p.Country == "CA").TaxIdTypes.Count);
+    }
+
+    private static async Task<DbContextOptions<TAGDBContext>> SeededProfilesAsync(string name)
+    {
+        var options = CreateOptions(name);
+        await using var seed = new TAGDBContext(options);
+        seed.CountryBusinessProfiles.Add(new CountryBusinessProfile { Country = "US", StructureCode = "LLC", Label = "LLC" });
+        seed.CountryTaxIdTypes.Add(new CountryTaxIdType { Country = "US", Code = "EIN", Label = "EIN", ValidationRegex = @"^\d{2}-?\d{7}$" });
+        seed.Users.Add(new User { UserID = 5, EmailOne = "staff@example.com", Username = "staff", Moderator = true });
+        await seed.SaveChangesAsync();
+        return options;
+    }
+
+    private static BusinessController Controller(TAGDBContext context, int? userId)
+    {
+        var controller = new BusinessController(context, new BusinessTaxIdProtector(new EphemeralDataProtectionProvider()));
+        controller.ControllerContext = new ControllerContext
+        {
+            HttpContext = new Microsoft.AspNetCore.Http.DefaultHttpContext { User = userId.HasValue
+                ? new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(new[] { new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.NameIdentifier, userId.Value.ToString()) }, "test"))
+                : new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity()) },
+        };
+        return controller;
+    }
+
+    private static BusinessRequest Request(string? ein = "12-3456789") => new(
+        "  Twisted Studio LLC ", null, "", "us", "GA", "llc", null, null, null, null,
+        new List<TaxIdInput> { new("ein", null, ein) });
+
+    [Fact]
+    public async Task CreateStoresEncryptedTaxIdAndReturnsMaskedValue()
+    {
+        var options = await SeededProfilesAsync(nameof(CreateStoresEncryptedTaxIdAndReturnsMaskedValue));
+        await using var context = new TAGDBContext(options);
+        var result = await Controller(context, 7).Create(Request());
+
+        var dto = Assert.IsType<BusinessDto>(Assert.IsType<CreatedAtActionResult>(result.Result).Value);
+        Assert.Equal("Twisted Studio LLC", dto.LegalName);
+        Assert.Equal("US", dto.Country);
+        Assert.Equal("6789", dto.TaxIds.Single().LastFour);
+        var stored = await context.BusinessEntities.Include(b => b.TaxIds).SingleAsync();
+        Assert.Equal(7, stored.CreatedByUserID);
+        Assert.DoesNotContain("3456789", stored.TaxIds.Single().EncryptedValue);
+    }
+
+    [Fact]
+    public async Task CreateRejectsInvalidInputAndAnonymousCallers()
+    {
+        var options = await SeededProfilesAsync(nameof(CreateRejectsInvalidInputAndAnonymousCallers));
+        await using var context = new TAGDBContext(options);
+        Assert.IsType<BadRequestObjectResult>((await Controller(context, 7).Create(Request("12"))).Result);
+        Assert.IsType<UnauthorizedResult>((await Controller(context, null).Create(Request())).Result);
+        Assert.Empty(context.BusinessEntities);
+    }
+
+    [Fact]
+    public async Task OnlyManagersCanReadOrChangeABusiness()
+    {
+        var options = await SeededProfilesAsync(nameof(OnlyManagersCanReadOrChangeABusiness));
+        int id;
+        await using (var context = new TAGDBContext(options))
+        {
+            var created = await Controller(context, 7).Create(Request());
+            id = Assert.IsType<BusinessDto>(Assert.IsType<CreatedAtActionResult>(created.Result).Value).BusinessEntityID;
+        }
+
+        await using var other = new TAGDBContext(options);
+        Assert.IsType<NotFoundResult>((await Controller(other, 8).Get(id)).Result);
+        Assert.IsType<NotFoundResult>((await Controller(other, 8).Update(id, Request())).Result);
+        Assert.IsType<OkObjectResult>((await Controller(other, 5).Get(id)).Result);
+        Assert.Empty(Assert.IsAssignableFrom<IEnumerable<BusinessDto>>(Assert.IsType<OkObjectResult>((await Controller(other, 8).GetMine()).Result).Value));
+        Assert.Single(Assert.IsAssignableFrom<IEnumerable<BusinessDto>>(Assert.IsType<OkObjectResult>((await Controller(other, 7).GetMine()).Result).Value));
+    }
+
+    [Fact]
+    public async Task UpdateKeepsBlankTaxIdsReplacesNewOnesAndRemovesOmittedOnes()
+    {
+        var options = await SeededProfilesAsync(nameof(UpdateKeepsBlankTaxIdsReplacesNewOnesAndRemovesOmittedOnes));
+        await using var context = new TAGDBContext(options);
+        var controller = Controller(context, 7);
+        var created = await controller.Create(Request());
+        var id = Assert.IsType<BusinessDto>(Assert.IsType<CreatedAtActionResult>(created.Result).Value).BusinessEntityID;
+        var before = (await context.BusinessTaxIds.SingleAsync()).EncryptedValue;
+
+        var kept = await controller.Update(id, Request(null) with { PublicName = "Studio" });
+        var keptDto = Assert.IsType<BusinessDto>(Assert.IsType<OkObjectResult>(kept.Result).Value);
+        Assert.Equal("Studio", keptDto.PublicName);
+        Assert.Equal("6789", keptDto.TaxIds.Single().LastFour);
+        Assert.Equal(before, (await context.BusinessTaxIds.SingleAsync()).EncryptedValue);
+
+        var replaced = await controller.Update(id, Request("98-7654321"));
+        Assert.Equal("4321", Assert.IsType<BusinessDto>(Assert.IsType<OkObjectResult>(replaced.Result).Value).TaxIds.Single().LastFour);
+
+        var removed = await controller.Update(id, Request() with { TaxIds = new List<TaxIdInput>() });
+        Assert.Empty(Assert.IsType<BusinessDto>(Assert.IsType<OkObjectResult>(removed.Result).Value).TaxIds);
+        Assert.Empty(context.BusinessTaxIds);
     }
 }

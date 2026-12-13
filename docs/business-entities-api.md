@@ -24,10 +24,22 @@ Cooperative, Nonprofit Corporation, Other; BN, GST/HST, provincial registrations
 Insert rows into `CountryBusinessProfiles` and `CountryTaxIdTypes`. No code or schema change is needed. Regex patterns are evaluated
 with a 100 ms timeout and an invalid pattern fails validation instead of throwing.
 
-## Endpoint
+## Endpoints
 
 `GET /api/Business/profiles` (signed in): every active country with its `structures` (`code`, `label`) and `taxIdTypes`
 (`code`, `label`, `example`, `requiresRegion`). The business forms are built from this.
+
+Business endpoints (signed in; the caller always comes from the token):
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /api/Business` | The businesses the caller created (max 200), tax identifiers masked. |
+| `GET /api/Business/{id}` | One business. 404 unless the caller is staff or its creator. |
+| `POST /api/Business` | Create. The caller becomes the creator and first manager. 400 with `{ message }` when validation fails. |
+| `PUT /api/Business/{id}` | Update. Tax identifiers sent replace the stored list: an entry with no `value` keeps the stored value, an omitted one is removed. |
+
+Tax identifiers are returned as `typeCode`, `region` and `lastFour` only; the full value is never returned. Formation date must be
+between 1800 and today.
 
 ## Rules for later stories
 

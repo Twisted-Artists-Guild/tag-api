@@ -6,6 +6,8 @@ using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using TAGWEBAPI.Data;
+using TAGWEBAPI.Models;
+using TAGWEBAPI.Services;
 
 namespace TAGWEBAPI.Controllers;
 
@@ -15,11 +17,15 @@ namespace TAGWEBAPI.Controllers;
 [Authorize]
 public class BusinessController : ControllerBase
 {
+    private const int MaxListSize = 200;
+    private const int MinFormationYear = 1800;
     private readonly TAGDBContext context;
+    private readonly BusinessTaxIdProtector protector;
 
-    public BusinessController(TAGDBContext context)
+    public BusinessController(TAGDBContext context, BusinessTaxIdProtector protector)
     {
         this.context = context;
+        this.protector = protector;
     }
 
     /// <summary>Every active country with the business structures and tax identifier types it supports.</summary>
@@ -37,7 +43,237 @@ public class BusinessController : ControllerBase
             structures.Where(s => s.Country == country).Select(s => new StructureDto(s.StructureCode, s.Label)).ToList(),
             taxTypes.Where(t => t.Country == country).Select(t => new TaxIdTypeDto(t.Code, t.Label, t.Example, t.RequiresRegion)).ToList())));
     }
+    /// <summary>The businesses the caller created. Tax identifiers are masked to their last four characters.</summary>
+    [HttpGet]
+    public async Task<ActionResult<IEnumerable<BusinessDto>>> GetMine()
+    {
+        var userId = VenueAccess.GetUserId(this.User);
+        if (userId == null)
+        {
+            return this.Unauthorized();
+        }
+
+        var businesses = await this.context.BusinessEntities.AsNoTracking()
+            .Include(b => b.TaxIds)
+            .Where(b => b.CreatedByUserID == userId)
+            .OrderBy(b => b.LegalName)
+            .Take(MaxListSize)
+            .ToListAsync();
+        return this.Ok(businesses.Select(b => ToDto(b, true)));
+    }
+
+    /// <summary>One business. Callers who cannot manage it get 404, so its existence is not revealed.</summary>
+    [HttpGet("{id:int}")]
+    public async Task<ActionResult<BusinessDto>> Get(int id)
+    {
+        var userId = VenueAccess.GetUserId(this.User);
+        if (userId == null)
+        {
+            return this.Unauthorized();
+        }
+
+        var business = await this.context.BusinessEntities.AsNoTracking().Include(b => b.TaxIds)
+            .FirstOrDefaultAsync(b => b.BusinessEntityID == id);
+        if (business == null || !await BusinessAccess.CanManageAsync(this.context, id, userId.Value))
+        {
+            return this.NotFound();
+        }
+
+        return this.Ok(ToDto(business, true));
+    }
+
+    /// <summary>Creates a business. The caller becomes its creator and first manager.</summary>
+    [HttpPost]
+    public async Task<ActionResult<BusinessDto>> Create([FromBody] BusinessRequest? request)
+    {
+        var userId = VenueAccess.GetUserId(this.User);
+        if (userId == null)
+        {
+            return this.Unauthorized();
+        }
+
+        if (request == null)
+        {
+            return this.BadRequest(new { message = "A business is required." });
+        }
+
+        var business = new BusinessEntity { CreatedByUserID = userId.Value };
+        Apply(business, request);
+        var error = await this.ValidateAsync(business, request.TaxIds ?? new List<TaxIdInput>());
+        if (error != null)
+        {
+            return this.BadRequest(new { message = error });
+        }
+
+        this.SyncTaxIds(business, request.TaxIds ?? new List<TaxIdInput>());
+        this.context.BusinessEntities.Add(business);
+        await this.context.SaveChangesAsync();
+        return this.CreatedAtAction(nameof(this.Get), new { id = business.BusinessEntityID }, ToDto(business, true));
+    }
+
+    /// <summary>
+    /// Updates a business. Tax identifiers are replaced by the list sent: an entry without a value keeps the stored value, and
+    /// an identifier left out of the list is removed.
+    /// </summary>
+    [HttpPut("{id:int}")]
+    public async Task<ActionResult<BusinessDto>> Update(int id, [FromBody] BusinessRequest? request)
+    {
+        var userId = VenueAccess.GetUserId(this.User);
+        if (userId == null)
+        {
+            return this.Unauthorized();
+        }
+
+        var business = await this.context.BusinessEntities.Include(b => b.TaxIds).FirstOrDefaultAsync(b => b.BusinessEntityID == id);
+        if (business == null || !await BusinessAccess.CanManageAsync(this.context, id, userId.Value))
+        {
+            return this.NotFound();
+        }
+
+        if (request == null)
+        {
+            return this.BadRequest(new { message = "A business is required." });
+        }
+
+        Apply(business, request);
+        var taxIds = request.TaxIds ?? new List<TaxIdInput>();
+        var error = await this.ValidateAsync(business, taxIds.Where(t => !IsKept(business, t)));
+        if (error != null)
+        {
+            return this.BadRequest(new { message = error });
+        }
+
+        this.SyncTaxIds(business, taxIds);
+        business.UpdatedAt = DateTime.UtcNow;
+        await this.context.SaveChangesAsync();
+        return this.Ok(ToDto(business, true));
+    }
+
+    private static string? Clean(string? value)
+    {
+        var trimmed = value?.Trim();
+        return string.IsNullOrEmpty(trimmed) ? null : trimmed;
+    }
+
+    private static void Apply(BusinessEntity business, BusinessRequest request)
+    {
+        business.LegalName = (request.LegalName ?? string.Empty).Trim();
+        business.PublicName = Clean(request.PublicName);
+        business.DbaName = Clean(request.DbaName);
+        business.Country = BusinessValidator.NormalizeCountry(request.Country);
+        business.StateOrProvince = Clean(request.StateOrProvince);
+        business.StructureCode = BusinessValidator.NormalizeCode(request.StructureCode);
+        business.TaxClassification = Clean(request.TaxClassification);
+        business.RegistrationNumber = Clean(request.RegistrationNumber);
+        business.FormationDate = request.FormationDate;
+        business.Status = Clean(request.Status) ?? BusinessStatuses.Active;
+    }
+
+    private static string RegionOf(TaxIdInput input) => string.IsNullOrWhiteSpace(input.Region) ? string.Empty : input.Region.Trim().ToUpperInvariant();
+
+    // A kept identifier names an existing one and sends no new value.
+    private static bool IsKept(BusinessEntity business, TaxIdInput input) =>
+        string.IsNullOrWhiteSpace(input.Value)
+        && business.TaxIds.Any(t => t.TypeCode == BusinessValidator.NormalizeCode(input.TypeCode) && (t.Region ?? string.Empty) == RegionOf(input));
+
+    private static BusinessDto ToDto(BusinessEntity b, bool canManage) => new(
+        b.BusinessEntityID,
+        b.LegalName,
+        b.PublicName,
+        b.DbaName,
+        b.Country,
+        b.StateOrProvince,
+        b.StructureCode,
+        b.TaxClassification,
+        b.RegistrationNumber,
+        b.FormationDate,
+        b.Status,
+        b.TaxIds.OrderBy(t => t.TypeCode).Select(t => new TaxIdDto(t.TypeCode, t.Region, t.LastFour)).ToList(),
+        canManage);
+
+    private async Task<string?> ValidateAsync(BusinessEntity business, IEnumerable<TaxIdInput> taxIds)
+    {
+        var structures = await this.context.CountryBusinessProfiles.AsNoTracking().ToListAsync();
+        var taxTypes = await this.context.CountryTaxIdTypes.AsNoTracking().ToListAsync();
+        var errors = BusinessValidator.Validate(business, taxIds, structures, taxTypes);
+        if (business.FormationDate is { } formed && (formed.Year < MinFormationYear || formed > DateOnly.FromDateTime(DateTime.UtcNow)))
+        {
+            errors.Add("Formation date is not valid.");
+        }
+
+        return errors.Count == 0 ? null : string.Join(" ", errors);
+    }
+
+    private void SyncTaxIds(BusinessEntity business, IEnumerable<TaxIdInput> inputs)
+    {
+        var wanted = new HashSet<string>();
+        foreach (var input in inputs)
+        {
+            var code = BusinessValidator.NormalizeCode(input.TypeCode);
+            var region = RegionOf(input);
+            wanted.Add($"{code}|{region}");
+            var existing = business.TaxIds.FirstOrDefault(t => t.TypeCode == code && (t.Region ?? string.Empty) == region);
+            if (string.IsNullOrWhiteSpace(input.Value))
+            {
+                continue;
+            }
+
+            var value = input.Value.Trim();
+            if (existing == null)
+            {
+                business.TaxIds.Add(new BusinessTaxId
+                {
+                    TypeCode = code,
+                    Region = region.Length == 0 ? null : region,
+                    EncryptedValue = this.protector.Protect(value),
+                    LastFour = BusinessTaxIdProtector.LastFour(value),
+                });
+            }
+            else
+            {
+                existing.EncryptedValue = this.protector.Protect(value);
+                existing.LastFour = BusinessTaxIdProtector.LastFour(value);
+                existing.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+
+        foreach (var removed in business.TaxIds.Where(t => !wanted.Contains($"{t.TypeCode}|{t.Region ?? string.Empty}")).ToList())
+        {
+            business.TaxIds.Remove(removed);
+            this.context.BusinessTaxIds.Remove(removed);
+        }
+    }
 }
+
+public record BusinessRequest(
+    string? LegalName,
+    string? PublicName,
+    string? DbaName,
+    string? Country,
+    string? StateOrProvince,
+    string? StructureCode,
+    string? TaxClassification,
+    string? RegistrationNumber,
+    DateOnly? FormationDate,
+    string? Status,
+    List<TaxIdInput>? TaxIds);
+
+public record TaxIdDto(string TypeCode, string? Region, string LastFour);
+
+public record BusinessDto(
+    int BusinessEntityID,
+    string LegalName,
+    string? PublicName,
+    string? DbaName,
+    string Country,
+    string? StateOrProvince,
+    string StructureCode,
+    string? TaxClassification,
+    string? RegistrationNumber,
+    DateOnly? FormationDate,
+    string Status,
+    List<TaxIdDto> TaxIds,
+    bool CanManage);
 
 public record StructureDto(string Code, string Label);
 
