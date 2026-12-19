@@ -18,6 +18,8 @@ namespace TAGWEBAPI.Controllers;
 public class BusinessController : ControllerBase
 {
     private const int MaxListSize = 200;
+    private const int DefaultStaffPageSize = 25;
+    private const int MaxStaffPageSize = 100;
     private const int MinFormationYear = 1800;
     private readonly TAGDBContext context;
     private readonly BusinessTaxIdProtector protector;
@@ -87,6 +89,114 @@ public class BusinessController : ControllerBase
         }
 
         return this.Ok(ToDto(business, true));
+    }
+
+    /// <summary>
+    /// Reveals one full tax identifier to someone who can manage the business. Every reveal is written to the audit log (who, which
+    /// business and type, never the value) and the response must not be cached. Callers who cannot manage it get 404.
+    /// </summary>
+    [HttpGet("{id:int}/tax-ids/{typeCode}")]
+    public async Task<ActionResult<RevealedTaxIdDto>> RevealTaxId(int id, string typeCode, [FromQuery] string? region = null)
+    {
+        var userId = VenueAccess.GetUserId(this.User);
+        if (userId == null)
+        {
+            return this.Unauthorized();
+        }
+
+        if (!await BusinessAccess.CanManageAsync(this.context, id, userId.Value))
+        {
+            return this.NotFound();
+        }
+
+        var code = BusinessValidator.NormalizeCode(typeCode);
+        var normalizedRegion = string.IsNullOrWhiteSpace(region) ? null : region.Trim().ToUpperInvariant();
+        var taxId = await this.context.BusinessTaxIds.AsNoTracking()
+            .FirstOrDefaultAsync(t => t.BusinessEntityID == id && t.TypeCode == code && t.Region == normalizedRegion);
+        if (taxId == null)
+        {
+            return this.NotFound();
+        }
+
+        string value;
+        try
+        {
+            value = this.protector.Unprotect(taxId.EncryptedValue);
+        }
+        catch (System.Security.Cryptography.CryptographicException)
+        {
+            return this.StatusCode(StatusCodes.Status500InternalServerError, new { message = "The tax identifier could not be read." });
+        }
+
+        this.context.Set<Log>().Add(new Log
+        {
+            ShortText = "Business tax identifier revealed",
+            Tags = "scope=audit;entity=business;event=taxid;operation=reveal;result=success;channel=db",
+            Critical = false,
+            LoggedData = $"actingUserId={userId.Value};businessId={id};type={code}",
+            UserID = userId.Value,
+            LogTimestamp = DateTime.UtcNow,
+        });
+        await this.context.SaveChangesAsync();
+
+        this.Response.Headers.CacheControl = "no-store";
+        return this.Ok(new RevealedTaxIdDto(code, taxId.Region, value));
+    }
+
+    /// <summary>
+    /// Staff only: every business, for support and compliance work, ordered by id. Cursor paged: pass the previous
+    /// <c>nextCursor</c> as <c>after</c>. Tax identifiers are never included. Everyone else gets 404.
+    /// </summary>
+    [HttpGet("all")]
+    public async Task<ActionResult<StaffBusinessPageDto>> ListAll([FromQuery] string? search = null, [FromQuery] int? after = null, [FromQuery] int pageSize = DefaultStaffPageSize)
+    {
+        var userId = VenueAccess.GetUserId(this.User);
+        if (userId == null)
+        {
+            return this.Unauthorized();
+        }
+
+        if (!await VenueAccess.IsStaffAsync(this.context, userId.Value))
+        {
+            return this.NotFound();
+        }
+
+        var size = Math.Clamp(pageSize, 1, MaxStaffPageSize);
+        var needle = (search ?? string.Empty).Trim().ToLowerInvariant();
+        if (needle.Length > BusinessEntity.NameMaxLength)
+        {
+            return this.Ok(new StaffBusinessPageDto(new List<StaffBusinessDto>(), null));
+        }
+
+        var query = this.context.BusinessEntities.AsNoTracking().AsQueryable();
+        if (needle.Length > 0)
+        {
+            query = query.Where(b => b.LegalName.ToLower().Contains(needle)
+                || (b.PublicName != null && b.PublicName.ToLower().Contains(needle))
+                || (b.DbaName != null && b.DbaName.ToLower().Contains(needle)));
+        }
+
+        if (after is int cursor)
+        {
+            query = query.Where(b => b.BusinessEntityID > cursor);
+        }
+
+        var page = await query.OrderBy(b => b.BusinessEntityID).Take(size + 1)
+            .Select(b => new StaffBusinessDto(
+                b.BusinessEntityID,
+                b.PublicName ?? b.LegalName,
+                b.LegalName,
+                b.Country,
+                b.StructureCode,
+                b.Status,
+                b.CreatedByUserID,
+                this.context.BusinessEntityArtists.Count(l => l.BusinessEntityID == b.BusinessEntityID),
+                this.context.BusinessEntityVenues.Count(l => l.BusinessEntityID == b.BusinessEntityID)))
+            .ToListAsync();
+
+        var hasMore = page.Count > size;
+        var items = page.Take(size).ToList();
+        return this.Ok(new StaffBusinessPageDto(items, hasMore ? items[^1].BusinessEntityId : null));
     }
 
     /// <summary>Creates a business. The caller becomes its creator and first manager.</summary>
@@ -310,6 +420,21 @@ public record BusinessDto(
     int? PaymentRecipientPersonId);
 
 public record PaymentOptionsDto(IReadOnlyList<string> PayeeTypes, IReadOnlyList<string> PaymentMethods, IReadOnlyList<string> Currencies);
+
+public record RevealedTaxIdDto(string TypeCode, string? Region, string Value);
+
+public record StaffBusinessDto(
+    int BusinessEntityId,
+    string Name,
+    string LegalName,
+    string Country,
+    string StructureCode,
+    string Status,
+    int CreatedByUserId,
+    int ArtistCount,
+    int VenueCount);
+
+public record StaffBusinessPageDto(List<StaffBusinessDto> Items, int? NextCursor);
 
 public record StructureDto(string Code, string Label);
 

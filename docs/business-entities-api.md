@@ -104,6 +104,26 @@ the country, structure, `TaxClassification` and the encrypted `BusinessTaxIds` (
 Artists and venues reach their business through the link tables. A new country, structure, tax identifier type, method or currency is
 added as data or a list entry, without redesigning these tables.
 
+## Hardening (tag-web#494)
+
+No schema change and no new script.
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /api/Business/{id}/tax-ids/{typeCode}?region=` | Returns one full tax identifier (`typeCode`, `region`, `value`). Only for people who can manage the business; others get 404, as does an unknown identifier. Sent with `Cache-Control: no-store`. Returns 500 `{ message }` if the stored value cannot be decrypted (for example after a Data Protection key change). |
+| `GET /api/Business/all?search=&after=&pageSize=` | **Staff only** (others get 404): every business, ordered by id, cursor paged (`pageSize` 1 to 100, default 25; pass `nextCursor` as `after`). `search` matches legal, public or trade name. Rows hold name, country, structure, status, creator and artist and venue counts. Tax identifiers are never included. |
+
+**Audit trail:** every successful reveal writes a row to `Logs` with `Tags = scope=audit;entity=business;event=taxid;operation=reveal;result=success;channel=db`,
+`UserID` set to the caller and `LoggedData = actingUserId=..;businessId=..;type=..`. The value is never written to the log. To list
+reveals: `SELECT "LogTimestamp", "LoggedData" FROM "Logs" WHERE "Tags" LIKE '%entity=business;event=taxid%' ORDER BY "LogTimestamp" DESC`.
+
+**Member lookup:** the People section uses the existing `GET /api/search/user`, which only returns public members to normal users and
+never their email.
+
+**Access tests:** `tests/35_BusinessAccessTests.cs` calls every action of the business, people and links controllers as an anonymous
+caller (401) and as a stranger (404, nothing changed), and checks by reflection that all three controllers require sign-in and no action
+opts out.
+
 ## Rules for later stories
 
 - `BusinessValidator.Validate` checks country, structure, status, lengths and tax identifiers against the profile tables.
