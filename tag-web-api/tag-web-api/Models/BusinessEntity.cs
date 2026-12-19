@@ -48,6 +48,17 @@ public class BusinessEntity
 
     public string Status { get; set; } = BusinessStatuses.Active;
 
+    public string? PayeeName { get; set; }
+
+    public string? PayeeType { get; set; }
+
+    public string? PreferredPaymentMethod { get; set; }
+
+    public string? SettlementCurrency { get; set; }
+
+    /// <summary>The owner (a person of this business) designated to receive payments.</summary>
+    public int? PaymentRecipientPersonID { get; set; }
+
     public int CreatedByUserID { get; set; }
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;

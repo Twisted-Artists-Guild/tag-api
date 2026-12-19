@@ -23,6 +23,10 @@ public class BusinessEntityConfiguration : IEntityTypeConfiguration<BusinessEnti
         builder.Property(b => b.TaxClassification).HasMaxLength(BusinessEntity.ClassificationMaxLength);
         builder.Property(b => b.RegistrationNumber).HasMaxLength(BusinessEntity.RegistrationNumberMaxLength);
         builder.Property(b => b.Status).IsRequired().HasMaxLength(20);
+        builder.Property(b => b.PayeeName).HasMaxLength(BusinessEntity.NameMaxLength);
+        builder.Property(b => b.PayeeType).HasMaxLength(20);
+        builder.Property(b => b.PreferredPaymentMethod).HasMaxLength(30);
+        builder.Property(b => b.SettlementCurrency).HasMaxLength(3);
         builder.HasIndex(b => b.CreatedByUserID);
         builder.HasMany(b => b.TaxIds).WithOne(t => t.BusinessEntity).HasForeignKey(t => t.BusinessEntityID).OnDelete(DeleteBehavior.Cascade);
     }

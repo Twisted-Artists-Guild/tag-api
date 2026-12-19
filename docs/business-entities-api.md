@@ -75,6 +75,37 @@ Country comes from `Artists.Country`: empty, US or United States gives US; Canad
 names are the artist title, and nothing is written to the old columns. Safe to re-run (artists that already have a link are skipped).
 `445_business_backfill_from_artists_remove.sql` deletes the businesses it created, but keeps one that has since gained other links or people.
 
+## Payment information (tag-web#493)
+
+Script `sql_scripts/446_business_payment_info.sql` (idempotent; `446_business_payment_info_remove.sql` is local only) adds nullable
+columns to `BusinessEntities`: `PayeeName`, `PayeeType`, `PreferredPaymentMethod`, `SettlementCurrency` and
+`PaymentRecipientPersonID` (a `BusinessPeople` row, `ON DELETE SET NULL`). Existing rows are unchanged. **Bank account details are not
+stored here**; they belong to the existing financial subsystem.
+
+| Field | Values |
+|---|---|
+| Payee type | `Individual`, `Business` |
+| Payment method | `BANK_TRANSFER`, `CHECK`, `WIRE`, `PAYPAL`, `OTHER` |
+| Settlement currency | `USD`, `CAD` |
+| Recipient | an **owner** of the same business (a person with at least one ownership) |
+
+All are optional; empty means "not set". The lists live in `BusinessValidator` (`PayeeTypes`, `PaymentMethods`, `Currencies`), so adding a
+currency or method is a one-line change with no schema change. `GET /api/Business/payment-options` returns them for the forms.
+`POST` and `PUT /api/Business` accept `payeeName`, `payeeType`, `preferredPaymentMethod`, `settlementCurrency` and
+`paymentRecipientPersonId`, and the business responses return them. A recipient who is not an owner of that business is refused, and
+a new business cannot name one because it has no people yet. Removing the recipient, or their last ownership, clears the designation.
+
+### How later features build on this
+
+The business is the single record a money feature needs. Payroll can read `BusinessEmployments` (status, title, dates) for the people
+to pay and `BusinessPeople` for contact details. Revenue sharing and payouts can split by active `BusinessOwnerships.OwnershipPercent`
+(capped at 100) and pay `PayeeName` by `PreferredPaymentMethod` in `SettlementCurrency`, to the designated owner. Tax reporting can use
+the country, structure, `TaxClassification` and the encrypted `BusinessTaxIds` (decrypt only inside the reporting job, never log).
+Artists and venues reach their business through the link tables. A new country, structure, tax identifier type, method or currency is
+added as data or a list entry, without redesigning these tables.
+
+## Rules for later stories
+
 - `BusinessValidator.Validate` checks country, structure, status, lengths and tax identifiers against the profile tables.
 - `BusinessTaxIdProtector` encrypts tax identifiers with ASP.NET Data Protection. Never log a tax identifier or return the decrypted
   value to someone who cannot manage the business.

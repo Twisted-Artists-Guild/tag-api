@@ -43,6 +43,11 @@ public class BusinessController : ControllerBase
             structures.Where(s => s.Country == country).Select(s => new StructureDto(s.StructureCode, s.Label)).ToList(),
             taxTypes.Where(t => t.Country == country).Select(t => new TaxIdTypeDto(t.Code, t.Label, t.Example, t.RequiresRegion)).ToList())));
     }
+    /// <summary>The payee types, payment methods and settlement currencies the payment fields accept.</summary>
+    [HttpGet("payment-options")]
+    public ActionResult<PaymentOptionsDto> GetPaymentOptions() =>
+        this.Ok(new PaymentOptionsDto(BusinessValidator.PayeeTypes, BusinessValidator.PaymentMethods, BusinessValidator.Currencies));
+
     /// <summary>The businesses the caller created or administers. Tax identifiers are masked to their last four characters.</summary>
     [HttpGet]
     public async Task<ActionResult<IEnumerable<BusinessDto>>> GetMine()
@@ -169,6 +174,11 @@ public class BusinessController : ControllerBase
         business.RegistrationNumber = Clean(request.RegistrationNumber);
         business.FormationDate = request.FormationDate;
         business.Status = Clean(request.Status) ?? BusinessStatuses.Active;
+        business.PayeeName = Clean(request.PayeeName);
+        business.PayeeType = Clean(request.PayeeType);
+        business.PreferredPaymentMethod = Clean(request.PreferredPaymentMethod)?.ToUpperInvariant();
+        business.SettlementCurrency = Clean(request.SettlementCurrency)?.ToUpperInvariant();
+        business.PaymentRecipientPersonID = request.PaymentRecipientPersonId;
     }
 
     private static string RegionOf(TaxIdInput input) => string.IsNullOrWhiteSpace(input.Region) ? string.Empty : input.Region.Trim().ToUpperInvariant();
@@ -191,13 +201,25 @@ public class BusinessController : ControllerBase
         b.FormationDate,
         b.Status,
         b.TaxIds.OrderBy(t => t.TypeCode).Select(t => new TaxIdDto(t.TypeCode, t.Region, t.LastFour)).ToList(),
-        canManage);
+        canManage,
+        b.PayeeName,
+        b.PayeeType,
+        b.PreferredPaymentMethod,
+        b.SettlementCurrency,
+        b.PaymentRecipientPersonID);
 
     private async Task<string?> ValidateAsync(BusinessEntity business, IEnumerable<TaxIdInput> taxIds)
     {
         var structures = await this.context.CountryBusinessProfiles.AsNoTracking().ToListAsync();
         var taxTypes = await this.context.CountryTaxIdTypes.AsNoTracking().ToListAsync();
         var errors = BusinessValidator.Validate(business, taxIds, structures, taxTypes);
+        errors.AddRange(BusinessValidator.ValidatePayment(business.PayeeName, business.PayeeType, business.PreferredPaymentMethod, business.SettlementCurrency));
+        if (business.PaymentRecipientPersonID is int recipientId
+            && !await this.context.BusinessPeople.AnyAsync(p => p.BusinessPersonID == recipientId
+                && p.BusinessEntityID == business.BusinessEntityID && p.Ownerships.Any()))
+        {
+            errors.Add("The person designated to receive payments must be an owner of this business.");
+        }
         if (business.FormationDate is { } formed && (formed.Year < MinFormationYear || formed > DateOnly.FromDateTime(DateTime.UtcNow)))
         {
             errors.Add("Formation date is not valid.");
@@ -258,7 +280,12 @@ public record BusinessRequest(
     string? RegistrationNumber,
     DateOnly? FormationDate,
     string? Status,
-    List<TaxIdInput>? TaxIds);
+    List<TaxIdInput>? TaxIds,
+    string? PayeeName = null,
+    string? PayeeType = null,
+    string? PreferredPaymentMethod = null,
+    string? SettlementCurrency = null,
+    int? PaymentRecipientPersonId = null);
 
 public record TaxIdDto(string TypeCode, string? Region, string LastFour);
 
@@ -275,7 +302,14 @@ public record BusinessDto(
     DateOnly? FormationDate,
     string Status,
     List<TaxIdDto> TaxIds,
-    bool CanManage);
+    bool CanManage,
+    string? PayeeName,
+    string? PayeeType,
+    string? PreferredPaymentMethod,
+    string? SettlementCurrency,
+    int? PaymentRecipientPersonId);
+
+public record PaymentOptionsDto(IReadOnlyList<string> PayeeTypes, IReadOnlyList<string> PaymentMethods, IReadOnlyList<string> Currencies);
 
 public record StructureDto(string Code, string Label);
 

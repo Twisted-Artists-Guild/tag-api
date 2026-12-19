@@ -39,6 +39,35 @@ public record TaxIdInput(string? TypeCode, string? Region, string? Value);
 /// </summary>
 public static class BusinessValidator
 {
+    public static readonly IReadOnlyList<string> PayeeTypes = new[] { "Individual", "Business" };
+
+    public static readonly IReadOnlyList<string> PaymentMethods = new[] { "BANK_TRANSFER", "CHECK", "WIRE", "PAYPAL", "OTHER" };
+
+    public static readonly IReadOnlyList<string> Currencies = new[] { "USD", "CAD" };
+
+    /// <summary>Checks the payment preferences that do not need the database. Empty values mean "not set" and are valid.</summary>
+    public static List<string> ValidatePayment(string? payeeName, string? payeeType, string? method, string? currency)
+    {
+        var errors = new List<string>();
+        CheckLength(errors, payeeName, BusinessEntity.NameMaxLength, "Payee name");
+        if (!string.IsNullOrWhiteSpace(payeeType) && !PayeeTypes.Contains(payeeType.Trim()))
+        {
+            errors.Add("Payee type is not valid.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(method) && !PaymentMethods.Contains(method.Trim().ToUpperInvariant()))
+        {
+            errors.Add("Payment method is not valid.");
+        }
+
+        if (!string.IsNullOrWhiteSpace(currency) && !Currencies.Contains(currency.Trim().ToUpperInvariant()))
+        {
+            errors.Add("Settlement currency is not supported.");
+        }
+
+        return errors;
+    }
+
     private static readonly TimeSpan RegexTimeout = TimeSpan.FromMilliseconds(100);
     private static readonly Regex RegionPattern = new("^[A-Za-z]{2,3}$", RegexOptions.CultureInvariant, RegexTimeout);
     private static readonly Regex CountryPattern = new("^[A-Za-z]{2}$", RegexOptions.CultureInvariant, RegexTimeout);

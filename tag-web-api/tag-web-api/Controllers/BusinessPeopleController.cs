@@ -143,6 +143,7 @@ public class BusinessPeopleController : ControllerBase
             return this.NotFound();
         }
 
+        await this.ClearRecipientAsync(businessId, personId);
         this.context.BusinessPeople.Remove(person);
         await this.context.SaveChangesAsync();
         return this.NoContent();
@@ -173,6 +174,11 @@ public class BusinessPeopleController : ControllerBase
 
         person.Ownerships.Remove(ownership);
         this.context.BusinessOwnerships.Remove(ownership);
+        if (person.Ownerships.Count == 0)
+        {
+            await this.ClearRecipientAsync(businessId, personId);
+        }
+
         await this.context.SaveChangesAsync();
         return this.Ok((await this.ToDtosAsync(new[] { person }))[0]);
     }
@@ -245,6 +251,16 @@ public class BusinessPeopleController : ControllerBase
 
         await this.context.SaveChangesAsync();
         return this.Ok((await this.ToDtosAsync(new[] { person }))[0]);
+    }
+
+    // A person who is no longer an owner cannot stay the designated payment recipient.
+    private async Task ClearRecipientAsync(int businessId, int personId)
+    {
+        var business = await this.context.BusinessEntities.FirstOrDefaultAsync(b => b.BusinessEntityID == businessId && b.PaymentRecipientPersonID == personId);
+        if (business != null)
+        {
+            business.PaymentRecipientPersonID = null;
+        }
     }
 
     private static void ApplyContact(BusinessPerson person, string? name, string? email, string? phone)
