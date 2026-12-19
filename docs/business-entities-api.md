@@ -1,7 +1,34 @@
 # Business entities API
 
-A business entity is the real-world business that operates artists and venues (feature tag-web#250). This page covers the foundation
-(tag-web#483); owners, employees, roles and artist/venue links follow in later stories.
+A business entity is the real-world business that operates artists and venues (feature tag-web#250). This page documents the whole
+feature on the API side: the foundation (tag-web#483) and business endpoints (#484), people (#485), artist and venue links (#486),
+payment information (#493) and hardening (#494).
+
+For what the website does and a step-by-step manual test guide for every function, see `docs/businesses.md` in the **tag-web** repo.
+
+## Scripts at a glance
+
+Run these on the database before deploying the API. All are idempotent except where noted.
+
+| Script | Purpose |
+|---|---|
+| `442_business_entities.sql` | Country profiles, tax ID types, businesses, tax IDs. Seeds US and Canada. |
+| `443_business_people.sql` | People, ownerships, employments, roles. |
+| `444_business_links.sql` | Business to artist and business to venue links. |
+| `445_business_backfill_from_artists.sql` | **Data script**, optional: creates a business per artist with the old `BusinessEntityType`. |
+| `446_business_payment_info.sql` | Payment columns on businesses. |
+
+Each has a matching `_remove.sql` for local development only. Never run those, or 445, against a shared database without approval.
+
+## Testing the API
+
+- Unit tests (EF InMemory): `cd tag-web-api\tag-web-api\tests; dotnet test -c Release --filter "FullyQualifiedName~Business"`. Files:
+  `32_BusinessEntityTests.cs` (validation, create and update, tax IDs, payment), `33_BusinessPeopleTests.cs` (people, ownership cap,
+  roles, access), `34_BusinessLinksTests.cs` (links), `35_BusinessAccessTests.cs` (tax ID reveal and audit, staff list, 401 and 404 on every endpoint).
+- Manual checks against the database after using the website: see the SQL checks in each test of the web guide (tax IDs stored encrypted,
+  audit rows in `Logs`, link rows with `Source = 'backfill'`).
+- Endpoints can be tried in a signed-in browser: GET addresses such as `/api/Business/profiles` work from the address bar; for POST, PUT and
+  DELETE use the website or the browser developer tools.
 
 ## Database
 
