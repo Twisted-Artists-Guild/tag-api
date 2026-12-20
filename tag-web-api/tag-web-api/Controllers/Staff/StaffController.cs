@@ -46,6 +46,11 @@ namespace TAGWEBAPI.Controllers
         [HttpPost]
         public async Task<ActionResult<Staff>> PostStaff(Staff staff)
         {
+            if (await this.DenyAsync().ConfigureAwait(false) is { } denied)
+            {
+                return denied;
+            }
+
             this.context.Set<Staff>().Add(staff);
             await this.context.SaveChangesAsync().ConfigureAwait(false);
 
@@ -55,6 +60,11 @@ namespace TAGWEBAPI.Controllers
         [HttpPut("{id}")]
         public async Task<IActionResult> PutStaff(int id, Staff staff)
         {
+            if (await this.DenyAsync().ConfigureAwait(false) is { } denied)
+            {
+                return denied;
+            }
+
             if (id != staff.StaffID)
             {
                 return this.BadRequest();
@@ -84,6 +94,11 @@ namespace TAGWEBAPI.Controllers
         [HttpDelete("{id}")]
         public async Task<IActionResult> DeleteStaff(int id)
         {
+            if (await this.DenyAsync().ConfigureAwait(false) is { } denied)
+            {
+                return denied;
+            }
+
             var staff = await this.context.Set<Staff>().FindAsync(id).ConfigureAwait(false);
             if (staff == null)
             {
@@ -94,6 +109,18 @@ namespace TAGWEBAPI.Controllers
             await this.context.SaveChangesAsync().ConfigureAwait(false);
 
             return this.NoContent();
+        }
+
+        // Creating, changing or removing staff records is for moderators and admins. Everyone else gets 404.
+        private async Task<ActionResult?> DenyAsync()
+        {
+            var callerId = VenueAccess.GetUserId(this.User);
+            if (callerId == null)
+            {
+                return this.Unauthorized();
+            }
+
+            return await ModeratorAccess.CanAdministerAsync(this.context, this.User, callerId.Value).ConfigureAwait(false) ? null : this.NotFound();
         }
 
         private bool StaffExists(int id)

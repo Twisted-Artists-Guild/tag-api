@@ -55,6 +55,48 @@ non-moderators on every moderator endpoint, paging limits, actions attributed to
 validation, and a check that the controller requires sign-in and no action opts out.
 Run: `cd tag-web-api\tag-web-api\tests; dotnet test -c Release --filter "FullyQualifiedName~ContentReport"`.
 
+## Moderator elevation (tag-web#505)
+
+The moderator role (`Users.Moderator`) can now only be granted or removed through `api/moderators`. Callers must be a moderator or hold the
+`admin` role in their token; everyone else gets 404 (anonymous callers 401).
+
+| Endpoint | Behavior |
+|---|---|
+| `GET /api/moderators` | The current moderators (`userId`, `username`, `preferredName`, `hasActiveStaffRecord`). No emails. |
+| `PUT /api/moderators/{userId}` | Grant. Sets the flag and makes sure the person has an **active staff record**: it reuses one, reactivates an inactive one, or creates one with the staff role named "Moderator" (if that role is missing, no record is created and `hasActiveStaffRecord` is false). Safe to repeat; a repeat with nothing to change writes no audit row. 404 for an unknown user. |
+| `DELETE /api/moderators/{userId}` | Revoke. Removing someone who is not a moderator is a no-op (204). **The last moderator cannot be removed** (409). The staff record is left as it is. |
+
+Every grant and revoke writes a critical audit row to `Logs` in the same save as the change:
+`Tags = scope=audit;entity=user;event=moderator;operation=grant|revoke`, `UserID` = the affected user,
+`LoggedData = actingUserId=..;targetUserId=..` (grant adds `staffRecord=created|existing|reactivated|none`). To list them:
+`SELECT "LogTimestamp","ShortText","LoggedData" FROM "Logs" WHERE "Tags" LIKE '%event=moderator%' ORDER BY "LogTimestamp" DESC;`
+
+The first moderator of a new database is still set directly in SQL (`UPDATE "Users" SET "Moderator" = true WHERE "UserID" = ...`) or by
+someone holding the admin role.
+
+### Other endpoints that could set the role or act as a moderator
+
+| Endpoint | Now |
+|---|---|
+| `PUT /api/user-details/{id}` | Sign-in required. You may edit **your own** profile; moderators and admins may edit others. Only moderators and admins can change the membership fields (ban fields, `BoardValidated`, `ArtistInGoodStanding`, `IsModerationBlocked`, `Joined`); for everyone else they are ignored. **Nobody changes `Moderator` here**, the field in the request is ignored. Other people's profiles: 403. |
+| `DELETE /api/user-details/{id}` | You may delete yourself; moderators and admins may delete others. Others get 403. |
+| `POST /api/user-details` | Moderators and admins only, and `Moderator` is always saved as false. Anonymous callers get 401. |
+| `GET /api/user-details/admin/unpublished` | Moderators and admins only. The `moderatorUserId` query parameter is gone: the caller comes from the token. |
+| `POST`, `PUT`, `DELETE /api/Staff` | Moderators and admins only (others 404). Reading the staff list stays public as before. |
+
+### Not changed here, still open
+
+These were found while working on this story and need their own story:
+- `GET /api/user-details/{id}/private` and `/by-username/{name}/private` take `viewerUserId` from the query string, so anyone can read a user's
+  private details by naming a moderator or the user. Four server-side pages call them without a token, so they must be changed together.
+- `POST /api/user-details/reserve-username` and `PATCH /api/user-details/{id}/update-username` have no authorization.
+
+### Tests
+
+`tests/37_ModeratorElevationTests.cs` covers the profile fields, 401 and 403 cases, create, delete and the unpublished list, the staff writes,
+and grant and revoke (audit rows, staff record handling, admin claim, last moderator).
+Run: `cd tag-web-api\tag-web-api\tests; dotnet test -c Release --filter "FullyQualifiedName~ModeratorElevation"`.
+
 ## Related
 
-Stories #505 (secure moderator elevation), #507 and #508 (notifications) follow this one.
+Stories #507 and #508 (notifications) follow.
