@@ -97,6 +97,26 @@ These were found while working on this story and need their own story:
 and grant and revoke (audit rows, staff record handling, admin claim, last moderator).
 Run: `cd tag-web-api\tag-web-api\tests; dotnet test -c Release --filter "FullyQualifiedName~ModeratorElevation"`.
 
+## Notifications to moderators (tag-web#507)
+
+When someone files a report, every moderator except the reporter gets a notification that there is new activity in the moderation portal.
+There is **no on-shift flag**: all moderators are told. It uses the same `UserNotifications` table, list endpoint (`GET /api/notifications`) and
+header bell as event notifications, so there is no schema change and no script.
+
+| Field | Value |
+|---|---|
+| `Kind` | `ContentReportNew` |
+| `Title`, `Body` | "New content report to review", "New {Listing, Artist, ...} report. Open the moderation portal to review it." Only the known target type is put in the text, never anything the reporter typed. |
+| `Url` | `/portal/staff/moderation` |
+| `DedupeKey` | `content-report-new:{reportId}:{moderatorUserId}`, so the same report never notifies a moderator twice |
+
+- Who: users with `Moderator` set, not banned (`MembershipBanned`), and not the reporter.
+- It is **best effort**: `ModerationNotifier` swallows its own errors and the controller guards the call, so a notification problem never stops a report from being saved.
+- Moderators who are online are pinged over the existing notification channel so the bell refreshes.
+- One notification is made per report. If many reports arrive, moderators get one each.
+
+Tests: `tests/38_ContentReportNotificationTests.cs`.
+
 ## Related
 
 Stories #507 and #508 (notifications) follow.

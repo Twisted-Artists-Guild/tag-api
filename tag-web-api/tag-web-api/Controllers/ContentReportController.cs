@@ -24,10 +24,12 @@ public class ContentReportController : ControllerBase
     private const int MaxPageSize = 100;
 
     private readonly TAGDBContext _context;
+    private readonly ModerationNotifier _notifier;
 
-    public ContentReportController(TAGDBContext context)
+    public ContentReportController(TAGDBContext context, NotificationPinger? pinger = null, ModerationNotifier? notifier = null)
     {
         _context = context;
+        _notifier = notifier ?? new ModerationNotifier(context, pinger);
     }
 
     // POST: api/ContentReport
@@ -75,6 +77,15 @@ public class ContentReportController : ControllerBase
 
         _context.ContentReports.Add(report);
         await _context.SaveChangesAsync();
+
+        try
+        {
+            await _notifier.ReportCreatedAsync(report.ContentReportID, userId.Value, report.TargetType);
+        }
+        catch (Exception)
+        {
+            // Telling moderators is a courtesy; the report is already saved and they will see it in the portal.
+        }
 
         return CreatedAtAction(nameof(GetById), new { id = report.ContentReportID }, await MapToSummary(report.ContentReportID));
     }
