@@ -117,9 +117,17 @@ public class UserDetailsController : ControllerBase
     }
 
     [HttpGet("admin/unpublished")]
-    public async Task<ActionResult<IEnumerable<User>>> GetUnpublished([FromQuery] int moderatorUserId)
+    [Authorize]
+    public async Task<ActionResult<IEnumerable<User>>> GetUnpublished()
     {
-        if (!await this.IsModeratorAsync(moderatorUserId).ConfigureAwait(false))
+        // The caller comes from the token: a moderator id sent in the request is never trusted.
+        var callerId = VenueAccess.GetUserId(this.User);
+        if (callerId == null)
+        {
+            return this.Unauthorized();
+        }
+
+        if (!await ModeratorAccess.CanAdministerAsync(this.context, this.User, callerId.Value).ConfigureAwait(false))
         {
             return this.Forbid();
         }
@@ -133,8 +141,22 @@ public class UserDetailsController : ControllerBase
     }
 
     [HttpPost]
+    [Authorize]
     public async Task<ActionResult<User>> Create(User user)
     {
+        var callerId = VenueAccess.GetUserId(this.User);
+        if (callerId == null)
+        {
+            return this.Unauthorized();
+        }
+
+        if (!await ModeratorAccess.CanAdministerAsync(this.context, this.User, callerId.Value).ConfigureAwait(false))
+        {
+            return this.Forbid();
+        }
+
+        // The moderator role is only granted through api/moderators, which audits it.
+        user.Moderator = false;
         this.context.Set<User>().Add(user);
         await this.context.SaveChangesAsync().ConfigureAwait(false);
 
@@ -334,6 +356,19 @@ public class UserDetailsController : ControllerBase
             return this.BadRequest();
         }
 
+        // People edit their own profile. Staff may edit others and the membership fields; nobody changes the moderator role here.
+        var callerId = VenueAccess.GetUserId(this.User);
+        if (callerId == null)
+        {
+            return this.Unauthorized();
+        }
+
+        var isPrivileged = await ModeratorAccess.CanAdministerAsync(this.context, this.User, callerId.Value).ConfigureAwait(false);
+        if (callerId.Value != id && !isPrivileged)
+        {
+            return this.Forbid();
+        }
+
         var user = await this.context.Set<User>().FindAsync(id).ConfigureAwait(false);
         if (user == null)
         {
@@ -345,21 +380,24 @@ public class UserDetailsController : ControllerBase
         user.FirstName = string.IsNullOrWhiteSpace(request.FirstName) ? null : request.FirstName.Trim();
         user.FamName = string.IsNullOrWhiteSpace(request.FamName) ? null : request.FamName.Trim();
         user.Username = NormalizeUsername(request.Username);
-        user.ArtistInGoodStanding = request.ArtistInGoodStanding;
-        user.BannedDate = request.BannedDate;
-        user.BannedReason = string.IsNullOrWhiteSpace(request.BannedReason) ? null : request.BannedReason.Trim();
         user.BirthDate = request.BirthDate;
-        user.BoardValidated = request.BoardValidated;
         user.CompanyName = string.IsNullOrWhiteSpace(request.CompanyName) ? null : request.CompanyName.Trim();
         user.CompanyTitle = string.IsNullOrWhiteSpace(request.CompanyTitle) ? null : request.CompanyTitle.Trim();
-        user.Joined = request.Joined;
-        user.MembershipBanned = request.MembershipBanned;
-        user.Moderator = request.Moderator;
+        if (isPrivileged)
+        {
+            user.ArtistInGoodStanding = request.ArtistInGoodStanding;
+            user.BannedDate = request.BannedDate;
+            user.BannedReason = string.IsNullOrWhiteSpace(request.BannedReason) ? null : request.BannedReason.Trim();
+            user.BoardValidated = request.BoardValidated;
+            user.Joined = request.Joined;
+            user.MembershipBanned = request.MembershipBanned;
+            user.IsModerationBlocked = request.IsModerationBlocked;
+        }
+
         user.Nationality = string.IsNullOrWhiteSpace(request.Nationality) ? null : request.Nationality.Trim();
         user.PreferredName = string.IsNullOrWhiteSpace(request.PreferredName) ? null : request.PreferredName.Trim();
         user.HideFromPublic = request.HideFromPublic;
         user.IsPublished = request.IsPublished;
-        user.IsModerationBlocked = request.IsModerationBlocked;
         user.DeathDate = request.DeathDate;
         user.Gender = string.IsNullOrWhiteSpace(request.Gender) ? null : request.Gender.Trim();
         user.GalleryID = request.GalleryID;
@@ -396,6 +434,17 @@ public class UserDetailsController : ControllerBase
     [Authorize]
     public async Task<IActionResult> Delete(int id)
     {
+        var callerId = VenueAccess.GetUserId(this.User);
+        if (callerId == null)
+        {
+            return this.Unauthorized();
+        }
+
+        if (callerId.Value != id && !await ModeratorAccess.CanAdministerAsync(this.context, this.User, callerId.Value).ConfigureAwait(false))
+        {
+            return this.Forbid();
+        }
+
         var user = await this.context.Set<User>().FindAsync(id).ConfigureAwait(false);
         if (user == null)
         {

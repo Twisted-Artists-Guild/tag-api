@@ -22,6 +22,7 @@ public class VenuePlatformIntegrationTests
 {
     private const int OwnerId = 10;
     private const int OtherUserId = 11;
+    private const int ModeratorId = 12;
 
     // Venue 1 is public and owned by OwnerId; 2 is a draft; 3 is blocked.
     private static async Task<DbContextOptions<TAGDBContext>> SeedAsync(string databaseName)
@@ -315,12 +316,21 @@ public class VenuePlatformIntegrationTests
         var options = await SeedAsync(nameof(Moderation_BlockingAReportedVenue_HidesItFromThePublic));
         await using (var seed = new TAGDBContext(options))
         {
+            seed.Users.Add(new User { UserID = ModeratorId, EmailOne = "moderator@example.com", Username = "moderator", Moderator = true });
+            seed.Staffs.Add(new Staff { StaffID = 1, UserID = ModeratorId, Active = true, Note = string.Empty, StaffRoleID = 1 });
             seed.ContentReports.Add(new ContentReport { ContentReportID = 1, ReporterUserID = OtherUserId, TargetType = "Venue", TargetID = 1, Description = "spam" });
             await seed.SaveChangesAsync();
         }
 
         await using var context = new TAGDBContext(options);
-        await new ContentReportController(context).CreateAction(new CreateModerationActionDTO { ContentReportID = 1, ActionType = "Block" }, 1);
+        var moderation = new ContentReportController(context)
+        {
+            ControllerContext = new ControllerContext
+            {
+                HttpContext = new DefaultHttpContext { User = new ClaimsPrincipal(new ClaimsIdentity(new[] { new Claim(ClaimTypes.NameIdentifier, ModeratorId.ToString()) }, "test")) },
+            },
+        };
+        await moderation.CreateAction(new CreateModerationActionDTO { ContentReportID = 1, ActionType = "Block" });
 
         await using var check = new TAGDBContext(options);
         Assert.True((await check.Set<Venue>().FindAsync(1))!.IsModerationBlocked);

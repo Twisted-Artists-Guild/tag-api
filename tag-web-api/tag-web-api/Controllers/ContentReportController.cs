@@ -2,6 +2,7 @@
 // Copyright © Twisted Artists Guild. All rights reserved
 // </copyright>
 
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using System.Text.Json;
@@ -10,43 +11,61 @@ using TAGWEBAPI.Models;
 
 namespace TAGWEBAPI.Controllers;
 
+/// <summary>
+/// Content reports and the moderation actions taken on them. Any signed-in user can report content; everything else is for
+/// moderators (users flagged Moderator). The reporter and the acting staff member always come from the token, never from the
+/// request. Callers who are not moderators get 404.
+/// </summary>
 [Route("api/[controller]")]
 [ApiController]
+[Authorize]
 public class ContentReportController : ControllerBase
 {
-    private readonly TAGDBContext _context;
+    private const int MaxPageSize = 100;
 
-    public ContentReportController(TAGDBContext context)
+    private readonly TAGDBContext _context;
+    private readonly ModerationNotifier _notifier;
+
+    public ContentReportController(TAGDBContext context, NotificationPinger? pinger = null, ModerationNotifier? notifier = null)
     {
         _context = context;
+        _notifier = notifier ?? new ModerationNotifier(context, pinger);
     }
 
     // POST: api/ContentReport
     [HttpPost]
-    public async Task<ActionResult<ContentReportSummaryDTO>> Create(CreateContentReportDTO dto, [FromQuery] int reporterUserId)
+    public async Task<ActionResult<ContentReportSummaryDTO>> Create(CreateContentReportDTO dto)
     {
-        if (string.IsNullOrWhiteSpace(dto.TargetType) || dto.TargetID <= 0)
+        var userId = VenueAccess.GetUserId(User);
+        if (userId == null)
         {
-            return BadRequest("TargetType and TargetID are required.");
+            return Unauthorized();
         }
 
+        var errors = ContentReportRules.ValidateNewReport(dto);
+        if (errors.Count > 0)
+        {
+            return BadRequest(new { message = string.Join(" ", errors) });
+        }
+
+        var labelIds = (dto.LabelIDs ?? new List<int>()).Distinct().ToList();
         var report = new ContentReport
         {
-            ReporterUserID = reporterUserId,
-            TargetType = dto.TargetType,
+            ReporterUserID = userId.Value,
+            TargetType = ContentReportRules.NormalizeTargetType(dto.TargetType)!,
             TargetID = dto.TargetID,
-            TargetURL = dto.TargetURL,
-            Description = dto.Description,
+            TargetURL = string.IsNullOrWhiteSpace(dto.TargetURL) ? null : dto.TargetURL.Trim(),
+            Description = (dto.Description ?? string.Empty).Trim(),
             Status = "New",
             Priority = 1,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
         };
 
-        if (dto.LabelIDs.Count > 0)
+        if (labelIds.Count > 0)
         {
             var validIds = await _context.ContentWarningItems
-                .Where(i => dto.LabelIDs.Contains(i.Id))
+                .Where(i => labelIds.Contains(i.Id))
                 .Select(i => i.Id)
                 .ToListAsync();
 
@@ -59,13 +78,39 @@ public class ContentReportController : ControllerBase
         _context.ContentReports.Add(report);
         await _context.SaveChangesAsync();
 
+        try
+        {
+            await _notifier.ReportCreatedAsync(report.ContentReportID, userId.Value, report.TargetType);
+        }
+        catch (Exception)
+        {
+            // Telling moderators is a courtesy; the report is already saved and they will see it in the portal.
+        }
+
         return CreatedAtAction(nameof(GetById), new { id = report.ContentReportID }, await MapToSummary(report.ContentReportID));
+    }
+
+    // Moderators only. Anonymous callers get 401, everyone else who is not a moderator gets 404.
+    private async Task<ActionResult?> DenyUnlessModeratorAsync()
+    {
+        var userId = VenueAccess.GetUserId(User);
+        if (userId == null)
+        {
+            return Unauthorized();
+        }
+
+        return await VenueAccess.IsStaffAsync(_context, userId.Value) ? null : NotFound();
     }
 
     // GET: api/ContentReport/{id}
     [HttpGet("{id}")]
     public async Task<ActionResult<ContentReportSummaryDTO>> GetById(int id)
     {
+        if (await DenyUnlessModeratorAsync() is { } denied)
+        {
+            return denied;
+        }
+
         var summary = await MapToSummary(id);
         if (summary == null) return NotFound();
         return summary;
@@ -81,6 +126,14 @@ public class ContentReportController : ControllerBase
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 25)
     {
+        if (await DenyUnlessModeratorAsync() is { } denied)
+        {
+            return denied;
+        }
+
+        page = Math.Max(1, page);
+        pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
+
         var query = _context.ContentReports
             .Include(r => r.Reporter)
             .Include(r => r.AssignedStaff)
@@ -125,6 +178,11 @@ public class ContentReportController : ControllerBase
     [HttpGet("by-target/{targetType}/{targetId}")]
     public async Task<ActionResult<List<ContentReportSummaryDTO>>> GetByTarget(string targetType, int targetId)
     {
+        if (await DenyUnlessModeratorAsync() is { } denied)
+        {
+            return denied;
+        }
+
         var reports = await _context.ContentReports
             .Include(r => r.Reporter)
             .Include(r => r.Labels).ThenInclude(l => l.ContentWarningItem).ThenInclude(i => i.Group)
@@ -140,11 +198,34 @@ public class ContentReportController : ControllerBase
     [HttpPatch("{id}/status")]
     public async Task<IActionResult> UpdateStatus(int id, UpdateReportStatusDTO dto)
     {
+        if (await DenyUnlessModeratorAsync() is { } denied)
+        {
+            return denied;
+        }
+
+        if (dto == null)
+        {
+            return BadRequest(new { message = "A status update is required." });
+        }
+
         var report = await _context.ContentReports.FindAsync(id);
         if (report == null) return NotFound();
 
+        var errors = ContentReportRules.ValidateStatusUpdate(dto);
+        if (dto.AssignedStaffID.HasValue
+            && !await _context.Staffs.AnyAsync(s => s.StaffID == dto.AssignedStaffID.Value && s.Active))
+        {
+            errors.Add("The assigned staff member does not exist or is not active.");
+        }
+
+        if (errors.Count > 0)
+        {
+            return BadRequest(new { message = string.Join(" ", errors) });
+        }
+
+        var statusBefore = report.Status;
         if (!string.IsNullOrEmpty(dto.Status))
-            report.Status = dto.Status;
+            report.Status = ContentReportRules.NormalizeStatus(dto.Status)!;
 
         if (dto.AssignedStaffID.HasValue)
             report.AssignedStaffID = dto.AssignedStaffID.Value;
@@ -158,21 +239,67 @@ public class ContentReportController : ControllerBase
         report.UpdatedAt = DateTime.UtcNow;
 
         await _context.SaveChangesAsync();
+        await NotifyIfHandledAsync(report, statusBefore, VenueAccess.GetUserId(User)!.Value);
         return NoContent();
+    }
+
+    // Tells the reporter and the moderators when a report moves from open to Resolved or Dismissed, once per hand-over.
+    private async Task NotifyIfHandledAsync(ContentReport report, string statusBefore, int actingUserId)
+    {
+        if (ContentReportRules.IsFinal(statusBefore) || !ContentReportRules.IsFinal(report.Status))
+        {
+            return;
+        }
+
+        try
+        {
+            await _notifier.ReportHandledAsync(report.ContentReportID, report.ReporterUserID, actingUserId, report.TargetType, report.Status, report.UpdatedAt.Ticks);
+        }
+        catch (Exception)
+        {
+            // Telling people is a courtesy; the moderation change is already saved.
+        }
     }
 
     // POST: api/ContentReport/action
     [HttpPost("action")]
-    public async Task<ActionResult<ModerationActionDTO>> CreateAction(CreateModerationActionDTO dto, [FromQuery] int staffId)
+    public async Task<ActionResult<ModerationActionDTO>> CreateAction(CreateModerationActionDTO dto)
     {
+        if (await DenyUnlessModeratorAsync() is { } denied)
+        {
+            return denied;
+        }
+
+        if (dto == null)
+        {
+            return BadRequest(new { message = "An action is required." });
+        }
+
+        var errors = ContentReportRules.ValidateAction(dto);
+        if (errors.Count > 0)
+        {
+            return BadRequest(new { message = string.Join(" ", errors) });
+        }
+
+        // Actions are attributed to the caller's own staff record, found from the token.
+        var userId = VenueAccess.GetUserId(User)!.Value;
+        var staffId = await _context.Staffs.AsNoTracking()
+            .Where(s => s.UserID == userId && s.Active)
+            .Select(s => (int?)s.StaffID)
+            .FirstOrDefaultAsync();
+        if (staffId == null)
+        {
+            return Conflict(new { message = "Your account has no active staff record, so moderation actions cannot be attributed to you. Ask an administrator to add one." });
+        }
+
         var report = await _context.ContentReports.FindAsync(dto.ContentReportID);
         if (report == null) return NotFound("Report not found.");
 
         var action = new ModerationAction
         {
             ContentReportID = dto.ContentReportID,
-            StaffID = staffId,
-            ActionType = dto.ActionType,
+            StaffID = staffId.Value,
+            ActionType = ContentReportRules.NormalizeActionType(dto.ActionType)!,
             Note = dto.Note,
             ActionMetadata = dto.ActionMetadata,
             CreatedAt = DateTime.UtcNow,
@@ -180,12 +307,14 @@ public class ContentReportController : ControllerBase
 
         _context.ModerationActions.Add(action);
 
+        var statusBefore = report.Status;
         var sideEffectResult = await ApplyModerationAction(action, report);
 
         report.UpdatedAt = DateTime.UtcNow;
         await _context.SaveChangesAsync();
+        await NotifyIfHandledAsync(report, statusBefore, userId);
 
-        var staff = await _context.Staffs.Include(s => s.User).FirstOrDefaultAsync(s => s.StaffID == staffId);
+        var staff = await _context.Staffs.Include(s => s.User).FirstOrDefaultAsync(s => s.StaffID == staffId.Value);
 
         return new ModerationActionDTO
         {
@@ -591,4 +720,137 @@ public class ContentReportController : ControllerBase
             }).ToList(),
         };
     }
+}
+
+/// <summary>Input rules for content reports and moderation actions. Each method returns error messages; an empty list means valid.</summary>
+public static class ContentReportRules
+{
+    public const int MaxLabels = 20;
+    public const int MaxDescriptionLength = 2000;
+    public const int MaxTargetUrlLength = 500;
+    public const int MaxNoteLength = 1000;
+    public const int MaxMetadataLength = 2000;
+    public const int MaxPriority = 3;
+
+    public static readonly IReadOnlyList<string> TargetTypes = new[]
+    {
+        "Listing", "Artist", "User", "Comment", "Message", "Blog", "Event", "FeedPost", "Vendor", "Venue", "Contest",
+    };
+
+    public static readonly IReadOnlyList<string> Statuses = new[] { "New", "UnderReview", "Resolved", "Dismissed" };
+
+    // A report in one of these is finished: it has been handled and nobody needs to look at it again.
+    public static readonly IReadOnlyList<string> FinalStatuses = new[] { "Resolved", "Dismissed" };
+
+    public static bool IsFinal(string? status) =>
+        FinalStatuses.Any(item => string.Equals(item, status, StringComparison.OrdinalIgnoreCase));
+
+    public static readonly IReadOnlyList<string> ActionTypes = new[]
+    {
+        "Block", "Suspend", "RemoveContent", "ChangeTags", "Escalate", "Dismiss", "Note",
+    };
+
+    public static string? NormalizeTargetType(string? value) => Canonical(TargetTypes, value);
+
+    public static string? NormalizeStatus(string? value) => Canonical(Statuses, value);
+
+    public static string? NormalizeActionType(string? value) => Canonical(ActionTypes, value);
+
+    public static List<string> ValidateNewReport(CreateContentReportDTO? dto)
+    {
+        var errors = new List<string>();
+        if (dto == null)
+        {
+            errors.Add("A report is required.");
+            return errors;
+        }
+
+        if (NormalizeTargetType(dto.TargetType) == null)
+        {
+            errors.Add("TargetType is not valid.");
+        }
+
+        if (dto.TargetID <= 0)
+        {
+            errors.Add("TargetID is required.");
+        }
+
+        if ((dto.Description?.Trim().Length ?? 0) > MaxDescriptionLength)
+        {
+            errors.Add($"Description must be {MaxDescriptionLength} characters or fewer.");
+        }
+
+        if ((dto.LabelIDs?.Count ?? 0) > MaxLabels)
+        {
+            errors.Add($"No more than {MaxLabels} labels can be chosen.");
+        }
+
+        if (!IsSitePath(dto.TargetURL))
+        {
+            errors.Add("TargetURL must be a path on this site.");
+        }
+
+        return errors;
+    }
+
+    public static List<string> ValidateStatusUpdate(UpdateReportStatusDTO dto)
+    {
+        var errors = new List<string>();
+        if (!string.IsNullOrEmpty(dto.Status) && NormalizeStatus(dto.Status) == null)
+        {
+            errors.Add("Status is not valid.");
+        }
+
+        if (dto.Priority is < 0 or > MaxPriority)
+        {
+            errors.Add($"Priority must be between 0 and {MaxPriority}.");
+        }
+
+        if ((dto.ResolutionNote?.Length ?? 0) > MaxNoteLength)
+        {
+            errors.Add($"Resolution note must be {MaxNoteLength} characters or fewer.");
+        }
+
+        return errors;
+    }
+
+    public static List<string> ValidateAction(CreateModerationActionDTO dto)
+    {
+        var errors = new List<string>();
+        if (NormalizeActionType(dto.ActionType) == null)
+        {
+            errors.Add("Action type is not valid.");
+        }
+
+        if ((dto.Note?.Length ?? 0) > MaxNoteLength)
+        {
+            errors.Add($"Note must be {MaxNoteLength} characters or fewer.");
+        }
+
+        if ((dto.ActionMetadata?.Length ?? 0) > MaxMetadataLength)
+        {
+            errors.Add($"Action metadata must be {MaxMetadataLength} characters or fewer.");
+        }
+
+        return errors;
+    }
+
+    // A report link is shown to moderators, so it must be a path on this site: not another site and not markup.
+    public static bool IsSitePath(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url))
+        {
+            return true;
+        }
+
+        var value = url.Trim();
+        return value.Length <= MaxTargetUrlLength
+            && value.StartsWith('/')
+            && !value.StartsWith("//", StringComparison.Ordinal)
+            && !value.Contains('\\')
+            && !value.Any(char.IsControl);
+    }
+
+    private static string? Canonical(IReadOnlyList<string> allowed, string? value) =>
+        allowed.FirstOrDefault(item => string.Equals(item, value?.Trim(), StringComparison.OrdinalIgnoreCase));
 }
