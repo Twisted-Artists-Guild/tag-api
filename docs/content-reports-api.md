@@ -117,6 +117,24 @@ header bell as event notifications, so there is no schema change and no script.
 
 Tests: `tests/38_ContentReportNotificationTests.cs`.
 
+## Notifications when a report is handled (tag-web#508)
+
+When a report moves from open (New or UnderReview) to **Resolved** or **Dismissed**, by a moderation action (Block, RemoveContent, Suspend,
+ChangeTags, Dismiss) or by `PATCH /api/ContentReport/{id}/status`:
+
+| Who | Notification |
+|---|---|
+| The person who reported it | `Kind = ContentReportReviewed`, "Your report was reviewed", "Thank you for helping keep TAG safe. A moderator has reviewed your report.", `Url = /portal/user`. Same text for every outcome; no moderator name, notes or decision. Skipped if the reporter is the moderator who did it, or no longer exists. |
+| Every other moderator | `Kind = ContentReportHandled`, "Content report handled", "A {type} report was resolved|dismissed. See the moderation portal for details.", `Url = /portal/staff/moderation`. Not sent to the moderator who did it, the reporter, or banned moderators. |
+
+- **Only the hand-over counts.** Notes, Escalate, assigning, priority changes, or repeating a final status send nothing.
+- `DedupeKey` is `content-report-reviewed:{reportId}:{stamp}` and `content-report-handled:{reportId}:{stamp}:{moderatorUserId}`, where `stamp` is the
+  report's `UpdatedAt` ticks. The same hand-over never notifies twice, but a report that is reopened and handled again does.
+- Best effort, like story #507: failures are swallowed and the moderation change stands.
+- No schema change and no script.
+
+Tests: `tests/39_ContentReportResolutionNotificationTests.cs`.
+
 ## Related
 
-Stories #507 and #508 (notifications) follow.
+Stories #504, #505, #507 and #508 make up feature #248. The on/off-shift toggle (#506) is deferred, and #509 covers the remaining private-details gaps.

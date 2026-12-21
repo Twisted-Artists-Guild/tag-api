@@ -223,6 +223,7 @@ public class ContentReportController : ControllerBase
             return BadRequest(new { message = string.Join(" ", errors) });
         }
 
+        var statusBefore = report.Status;
         if (!string.IsNullOrEmpty(dto.Status))
             report.Status = ContentReportRules.NormalizeStatus(dto.Status)!;
 
@@ -238,7 +239,26 @@ public class ContentReportController : ControllerBase
         report.UpdatedAt = DateTime.UtcNow;
 
         await _context.SaveChangesAsync();
+        await NotifyIfHandledAsync(report, statusBefore, VenueAccess.GetUserId(User)!.Value);
         return NoContent();
+    }
+
+    // Tells the reporter and the moderators when a report moves from open to Resolved or Dismissed, once per hand-over.
+    private async Task NotifyIfHandledAsync(ContentReport report, string statusBefore, int actingUserId)
+    {
+        if (ContentReportRules.IsFinal(statusBefore) || !ContentReportRules.IsFinal(report.Status))
+        {
+            return;
+        }
+
+        try
+        {
+            await _notifier.ReportHandledAsync(report.ContentReportID, report.ReporterUserID, actingUserId, report.TargetType, report.Status, report.UpdatedAt.Ticks);
+        }
+        catch (Exception)
+        {
+            // Telling people is a courtesy; the moderation change is already saved.
+        }
     }
 
     // POST: api/ContentReport/action
@@ -287,10 +307,12 @@ public class ContentReportController : ControllerBase
 
         _context.ModerationActions.Add(action);
 
+        var statusBefore = report.Status;
         var sideEffectResult = await ApplyModerationAction(action, report);
 
         report.UpdatedAt = DateTime.UtcNow;
         await _context.SaveChangesAsync();
+        await NotifyIfHandledAsync(report, statusBefore, userId);
 
         var staff = await _context.Staffs.Include(s => s.User).FirstOrDefaultAsync(s => s.StaffID == staffId.Value);
 
@@ -716,6 +738,12 @@ public static class ContentReportRules
     };
 
     public static readonly IReadOnlyList<string> Statuses = new[] { "New", "UnderReview", "Resolved", "Dismissed" };
+
+    // A report in one of these is finished: it has been handled and nobody needs to look at it again.
+    public static readonly IReadOnlyList<string> FinalStatuses = new[] { "Resolved", "Dismissed" };
+
+    public static bool IsFinal(string? status) =>
+        FinalStatuses.Any(item => string.Equals(item, status, StringComparison.OrdinalIgnoreCase));
 
     public static readonly IReadOnlyList<string> ActionTypes = new[]
     {

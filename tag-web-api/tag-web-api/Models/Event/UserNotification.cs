@@ -25,8 +25,12 @@ public static class NotificationKinds
 
     public const string Reminder30m = "Reminder30m";
 
-    // Moderation: sent to moderators when someone reports content (story #507).
+    // Moderation: sent to moderators when someone reports content (story #507), and when a report has been handled (story #508).
     public const string ContentReportNew = "ContentReportNew";
+    public const string ContentReportHandled = "ContentReportHandled";
+
+    // Sent to the person who reported content once a moderator has reviewed it (story #508).
+    public const string ContentReportReviewed = "ContentReportReviewed";
 
     public static bool IsReminder(string kind) => kind is Reminder24h or Reminder2h or Reminder30m;
 }

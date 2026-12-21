@@ -17,6 +17,9 @@ public class ModerationNotifier
 {
     public const string PortalUrl = "/portal/staff/moderation";
 
+    // Where the person who reported something is sent from their notification: their own portal, since the content may be gone.
+    public const string ReporterUrl = "/portal/user";
+
     private readonly TAGDBContext _context;
     private readonly NotificationPinger? _pinger;
 
@@ -55,6 +58,59 @@ public class ModerationNotifier
         catch (Exception)
         {
             // The report is already saved; the moderators will still see it in the portal.
+        }
+    }
+
+    /// <summary>
+    /// A report moved from open to Resolved or Dismissed. The person who reported it is told it was reviewed (nothing about the
+    /// outcome, the moderator or any notes), and every other moderator is told it was handled. The moderator who did it is not told.
+    /// <paramref name="stamp"/> identifies this hand-over, so a report that is reopened and handled again notifies again, but calling
+    /// twice for the same hand-over does not.
+    /// </summary>
+    public virtual async Task ReportHandledAsync(int reportId, int reporterUserId, int actingUserId, string targetType, string finalStatus, long stamp)
+    {
+        try
+        {
+            var now = DateTime.UtcNow;
+            var drafts = new List<UserNotification>();
+
+            if (reporterUserId != actingUserId && await _context.Users.AsNoTracking().AnyAsync(u => u.UserID == reporterUserId))
+            {
+                drafts.Add(new UserNotification
+                {
+                    UserID = reporterUserId,
+                    Kind = NotificationKinds.ContentReportReviewed,
+                    Title = "Your report was reviewed",
+                    Body = "Thank you for helping keep TAG safe. A moderator has reviewed your report.",
+                    Url = ReporterUrl,
+                    Priority = 0,
+                    DedupeKey = $"content-report-reviewed:{reportId}:{stamp}",
+                    CreatedAt = now,
+                });
+            }
+
+            var outcome = string.Equals(finalStatus, "Dismissed", StringComparison.OrdinalIgnoreCase) ? "dismissed" : "resolved";
+            var moderatorIds = await _context.Users.AsNoTracking()
+                .Where(u => u.Moderator && !u.MembershipBanned && u.UserID != actingUserId && u.UserID != reporterUserId)
+                .Select(u => u.UserID)
+                .ToListAsync();
+            drafts.AddRange(moderatorIds.Select(userId => new UserNotification
+            {
+                UserID = userId,
+                Kind = NotificationKinds.ContentReportHandled,
+                Title = "Content report handled",
+                Body = $"A {Clean(targetType)} report was {outcome}. See the moderation portal for details.",
+                Url = PortalUrl,
+                Priority = 0,
+                DedupeKey = $"content-report-handled:{reportId}:{stamp}:{userId}",
+                CreatedAt = now,
+            }));
+
+            await SaveAsync(drafts);
+        }
+        catch (Exception)
+        {
+            // The moderation change is already saved.
         }
     }
 
