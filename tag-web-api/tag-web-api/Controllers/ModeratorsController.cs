@@ -24,6 +24,28 @@ public static class ModeratorAccess
 
     public static async Task<bool> CanAdministerAsync(TAGDBContext context, ClaimsPrincipal? user, int userId) =>
         IsAdmin(user) || await VenueAccess.IsStaffAsync(context, userId).ConfigureAwait(false);
+
+    /// <summary>
+    /// Whether a signed-in user may see or change another user's private data (details, privacy settings): that user themselves, an
+    /// admin, a moderator, or an active staff member. <paramref name="viewerUserId"/> must come from the token, never the request.
+    /// </summary>
+    public static async Task<bool> CanAccessUserDataAsync(TAGDBContext context, ClaimsPrincipal? user, int viewerUserId, int targetUserId)
+    {
+        if (viewerUserId <= 0)
+        {
+            return false;
+        }
+
+        if (viewerUserId == targetUserId || IsAdmin(user) || await VenueAccess.IsStaffAsync(context, viewerUserId).ConfigureAwait(false))
+        {
+            return true;
+        }
+
+        var now = DateTime.UtcNow;
+        return await context.Staffs.AsNoTracking()
+            .AnyAsync(s => s.UserID == viewerUserId && s.Active && (!s.LeaveDate.HasValue || s.LeaveDate.Value > now))
+            .ConfigureAwait(false);
+    }
 }
 
 /// <summary>
