@@ -84,12 +84,9 @@ someone holding the admin role.
 | `GET /api/user-details/admin/unpublished` | Moderators and admins only. The `moderatorUserId` query parameter is gone: the caller comes from the token. |
 | `POST`, `PUT`, `DELETE /api/Staff` | Moderators and admins only (others 404). Reading the staff list stays public as before. |
 
-### Not changed here, still open
+### Handled in story #509
 
-These were found while working on this story and need their own story:
-- `GET /api/user-details/{id}/private` and `/by-username/{name}/private` take `viewerUserId` from the query string, so anyone can read a user's
-  private details by naming a moderator or the user. Four server-side pages call them without a token, so they must be changed together.
-- `POST /api/user-details/reserve-username` and `PATCH /api/user-details/{id}/update-username` have no authorization.
+The private user data gaps found here are fixed in "Private user data and usernames (tag-web#509)" below.
 
 ### Tests
 
@@ -135,6 +132,47 @@ ChangeTags, Dismiss) or by `PATCH /api/ContentReport/{id}/status`:
 
 Tests: `tests/39_ContentReportResolutionNotificationTests.cs`.
 
+## Private user data and usernames (tag-web#509)
+
+These endpoints used to trust a user id sent in the request (`viewerUserId`, `moderatorUserId`) or had no authorization, so anyone could
+read another person's private details by naming them or a moderator, or change another person's username. The caller now always comes from
+the **token**. Those query parameters no longer exist and are ignored if sent.
+
+**Who may see or change a user's private data** (`ModeratorAccess.CanAccessUserDataAsync`): that user, a holder of the `admin` role, a moderator, or
+an **active** staff member (one who has not left). Everyone else gets 403; anonymous callers get 401.
+
+| Endpoint | Rule now |
+|---|---|
+| `GET /api/user-details/{id}/private`, `GET /api/user-details/by-username/{username}/private` | Sign-in required. Allowed for the people above. |
+| `POST /api/user-details/reserve-username` | Sign-in required, and the email in the request must belong to **your own** account (403 otherwise, 400 if no account has that email). New registrations keep working because the new user is signed in when they reserve. |
+| `PATCH /api/user-details/{id}/update-username` | Sign-in required. You can rename yourself; moderators and admins can rename anyone. |
+| `GET /api/UserPrivacy` (all settings) | Moderators and admins only. The `moderatorUserId` parameter is gone. |
+| `GET /api/UserPrivacy/{id}`, `GET .../by-user/{userId}`, `POST`, `PUT /{id}`, `DELETE /{id}` | Sign-in required, allowed for the people above. The `viewerUserId` parameter is gone. |
+| `GET /api/Artist/admin/unpublished`, `GET /api/Listing/admin/unpublished`, `GET /api/Vendor/admin/unpublished` | Moderators and admins only. The `moderatorUserId` parameter is gone. |
+
+### Audit of the rest of the API (not changed here)
+
+A search of all controllers for a user id passed in the query string found the endpoints below. **None of them was changed in this story.**
+Some already check the caller; the ones marked **trusts the query** compare against the id in the request, so they can be called on behalf of
+someone else by naming them. They need their own story, and the messaging ones are the most sensitive:
+
+| Controller | Endpoint | State |
+|---|---|---|
+| `ConversationsController` | `GET api/conversations?userId=`, `GET .../unread-total?userId=`, `DELETE api/conversations/{id}?userId=` | **trusts the query** (private messages) |
+| `MessagesController` | `DELETE api/messages/{id}?userId=` | **trusts the query** |
+| `FeedController` | `DELETE api/Feed/{id}?userId=`, `POST .../suggest-hello-world?userId=`, list filter `userId` | **trusts the query** |
+| `CommentsController` | `DeleteComment(id, userId)` and the listing endpoint with `userId` | to be checked |
+| `ImpressionController` | an endpoint with `userId` | to be checked |
+| `OrderController`, `CartController` | `GET api/Order/{id}?userId=&artistId=`, `GET api/Cart?userId=` | already safe: the id in the request is compared with the caller from the token |
+
+### Tests
+
+`tests/40_PrivateUserDataSecurityTests.cs`: private details for every kind of caller (owner, other user, moderator, active and former staff, admin,
+anonymous), every privacy endpoint, username reserve and update (including a brand new registration), the three unpublished lists, and a
+check that none of these controllers has a `viewerUserId` or `moderatorUserId` parameter any more.
+Run: `cd tag-web-api\tag-web-api\tests; dotnet test -c Release --filter "FullyQualifiedName~PrivateUserData"`.
+
 ## Related
 
-Stories #504, #505, #507 and #508 make up feature #248. The on/off-shift toggle (#506) is deferred, and #509 covers the remaining private-details gaps.
+Stories #504, #505, #507 and #508 make up feature #248. The on/off-shift toggle (#506) is deferred. #509 closes the private user data gaps, and the
+remaining `userId`-in-the-query endpoints above are the next step.

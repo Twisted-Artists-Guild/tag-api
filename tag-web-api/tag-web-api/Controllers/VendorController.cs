@@ -41,9 +41,16 @@ namespace TAGWEBAPI.Controllers
         }
 
         [HttpGet("admin/unpublished")]
-        public async Task<ActionResult<IEnumerable<Vendor>>> GetUnpublishedVendors([FromQuery] int moderatorUserId)
+        public async Task<ActionResult<IEnumerable<Vendor>>> GetUnpublishedVendors()
         {
-            if (!await this.IsModeratorAsync(moderatorUserId).ConfigureAwait(false))
+            // The caller comes from the token: a moderator id sent in the request is never trusted.
+            var callerId = VenueAccess.GetUserId(this.User);
+            if (callerId == null)
+            {
+                return this.Unauthorized();
+            }
+
+            if (!await ModeratorAccess.CanAdministerAsync(this.context, this.User, callerId.Value).ConfigureAwait(false))
             {
                 return this.Forbid();
             }
@@ -437,20 +444,6 @@ namespace TAGWEBAPI.Controllers
                 .ConfigureAwait(false);
 
             return normalizedExisting.All(name => ToSlug(name) != slug);
-        }
-
-        private async Task<bool> IsModeratorAsync(int userId)
-        {
-            if (userId <= 0)
-            {
-                return false;
-            }
-
-            return await this.context.Users
-                .Where(u => u.UserID == userId)
-                .Select(u => u.Moderator)
-                .FirstOrDefaultAsync()
-                .ConfigureAwait(false);
         }
 
         private static object MapVendorForApi(Vendor vendor)

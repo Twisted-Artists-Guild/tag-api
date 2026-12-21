@@ -10,8 +10,13 @@ namespace TAGWEBAPI.Controllers
     using TAGWEBAPI.Data;
     using TAGWEBAPI.Models;
 
+    /// <summary>
+    /// Privacy settings of users. Everything needs sign-in and the caller always comes from the token: a user id in the request is never
+    /// trusted. A user's settings are for that user, admins, moderators and active staff; others get 403.
+    /// </summary>
     [Route("api/[controller]")]
     [ApiController]
+    [Authorize]
     public class UserPrivacyController : ControllerBase
     {
         private readonly TAGDBContext context;
@@ -22,9 +27,15 @@ namespace TAGWEBAPI.Controllers
         }
 
         [HttpGet]
-        public async Task<ActionResult<IEnumerable<UserPrivacy>>> GetUserPrivacies([FromQuery] int moderatorUserId)
+        public async Task<ActionResult<IEnumerable<UserPrivacy>>> GetUserPrivacies()
         {
-            if (!await this.IsModeratorAsync(moderatorUserId).ConfigureAwait(false))
+            var callerId = VenueAccess.GetUserId(this.User);
+            if (callerId == null)
+            {
+                return this.Unauthorized();
+            }
+
+            if (!await ModeratorAccess.CanAdministerAsync(this.context, this.User, callerId.Value).ConfigureAwait(false))
             {
                 return this.Forbid();
             }
@@ -33,8 +44,14 @@ namespace TAGWEBAPI.Controllers
         }
 
         [HttpGet("{id}")]
-        public async Task<ActionResult<UserPrivacy>> GetUserPrivacy(int id, [FromQuery] int viewerUserId)
+        public async Task<ActionResult<UserPrivacy>> GetUserPrivacy(int id)
         {
+            var viewerId = VenueAccess.GetUserId(this.User);
+            if (viewerId == null)
+            {
+                return this.Unauthorized();
+            }
+
             var userPrivacy = await this.context.Set<UserPrivacy>().FindAsync(id).ConfigureAwait(false);
 
             if (userPrivacy == null)
@@ -42,7 +59,7 @@ namespace TAGWEBAPI.Controllers
                 return this.NotFound();
             }
 
-            if (!await this.HasPrivilegedPrivacyAccessAsync(userPrivacy.UserID, viewerUserId).ConfigureAwait(false))
+            if (!await ModeratorAccess.CanAccessUserDataAsync(this.context, this.User, viewerId.Value, userPrivacy.UserID).ConfigureAwait(false))
             {
                 return this.Forbid();
             }
@@ -51,9 +68,15 @@ namespace TAGWEBAPI.Controllers
         }
 
         [HttpGet("by-user/{userId}")]
-        public async Task<ActionResult<UserPrivacy>> GetUserPrivacyByUserId(int userId, [FromQuery] int viewerUserId)
+        public async Task<ActionResult<UserPrivacy>> GetUserPrivacyByUserId(int userId)
         {
-            if (!await this.HasPrivilegedPrivacyAccessAsync(userId, viewerUserId).ConfigureAwait(false))
+            var viewerId = VenueAccess.GetUserId(this.User);
+            if (viewerId == null)
+            {
+                return this.Unauthorized();
+            }
+
+            if (!await ModeratorAccess.CanAccessUserDataAsync(this.context, this.User, viewerId.Value, userId).ConfigureAwait(false))
             {
                 return this.Forbid();
             }
@@ -71,12 +94,17 @@ namespace TAGWEBAPI.Controllers
         }
 
         [HttpPost]
-        [Authorize]
-        public async Task<ActionResult<UserPrivacy>> PostUserPrivacy(UserPrivacy userPrivacy, [FromQuery] int viewerUserId)
+        public async Task<ActionResult<UserPrivacy>> PostUserPrivacy(UserPrivacy userPrivacy)
         {
             ArgumentNullException.ThrowIfNull(userPrivacy);
 
-            if (!await this.HasPrivilegedPrivacyAccessAsync(userPrivacy.UserID, viewerUserId).ConfigureAwait(false))
+            var viewerId = VenueAccess.GetUserId(this.User);
+            if (viewerId == null)
+            {
+                return this.Unauthorized();
+            }
+
+            if (!await ModeratorAccess.CanAccessUserDataAsync(this.context, this.User, viewerId.Value, userPrivacy.UserID).ConfigureAwait(false))
             {
                 return this.Forbid();
             }
@@ -84,14 +112,19 @@ namespace TAGWEBAPI.Controllers
             this.context.Set<UserPrivacy>().Add(userPrivacy);
             await this.context.SaveChangesAsync().ConfigureAwait(false);
 
-            return this.CreatedAtAction(nameof(this.GetUserPrivacy), new { id = userPrivacy.UserPrivacyID, viewerUserId }, userPrivacy);
+            return this.CreatedAtAction(nameof(this.GetUserPrivacy), new { id = userPrivacy.UserPrivacyID }, userPrivacy);
         }
 
         [HttpPut("{id}")]
-        [Authorize]
-        public async Task<IActionResult> PutUserPrivacy(int id, UserPrivacy userPrivacy, [FromQuery] int viewerUserId)
+        public async Task<IActionResult> PutUserPrivacy(int id, UserPrivacy userPrivacy)
         {
             ArgumentNullException.ThrowIfNull(userPrivacy);
+
+            var viewerId = VenueAccess.GetUserId(this.User);
+            if (viewerId == null)
+            {
+                return this.Unauthorized();
+            }
 
             if (id != userPrivacy.UserPrivacyID)
             {
@@ -112,7 +145,7 @@ namespace TAGWEBAPI.Controllers
                 return this.BadRequest("UserID cannot be changed.");
             }
 
-            if (!await this.HasPrivilegedPrivacyAccessAsync(existing.UserID, viewerUserId).ConfigureAwait(false))
+            if (!await ModeratorAccess.CanAccessUserDataAsync(this.context, this.User, viewerId.Value, existing.UserID).ConfigureAwait(false))
             {
                 return this.Forbid();
             }
@@ -139,16 +172,21 @@ namespace TAGWEBAPI.Controllers
         }
 
         [HttpDelete("{id}")]
-        [Authorize]
-        public async Task<IActionResult> DeleteUserPrivacy(int id, [FromQuery] int viewerUserId)
+        public async Task<IActionResult> DeleteUserPrivacy(int id)
         {
+            var viewerId = VenueAccess.GetUserId(this.User);
+            if (viewerId == null)
+            {
+                return this.Unauthorized();
+            }
+
             var userPrivacy = await this.context.Set<UserPrivacy>().FindAsync(id).ConfigureAwait(false);
             if (userPrivacy == null)
             {
                 return this.NotFound();
             }
 
-            if (!await this.HasPrivilegedPrivacyAccessAsync(userPrivacy.UserID, viewerUserId).ConfigureAwait(false))
+            if (!await ModeratorAccess.CanAccessUserDataAsync(this.context, this.User, viewerId.Value, userPrivacy.UserID).ConfigureAwait(false))
             {
                 return this.Forbid();
             }
@@ -162,53 +200,6 @@ namespace TAGWEBAPI.Controllers
         private bool UserPrivacyExists(int id)
         {
             return this.context.Set<UserPrivacy>().Any(e => e.UserPrivacyID == id);
-        }
-
-        private async Task<bool> IsModeratorAsync(int userId)
-        {
-            if (userId <= 0)
-            {
-                return false;
-            }
-
-            return await this.context.Users
-                .Where(u => u.UserID == userId)
-                .Select(u => u.Moderator)
-                .FirstOrDefaultAsync()
-                .ConfigureAwait(false);
-        }
-
-        private async Task<bool> IsActiveStaffAsync(int userId)
-        {
-            if (userId <= 0)
-            {
-                return false;
-            }
-
-            var now = DateTime.UtcNow;
-            return await this.context.Staffs
-                .AnyAsync(staff => staff.UserID == userId && staff.Active && (!staff.LeaveDate.HasValue || staff.LeaveDate.Value > now))
-                .ConfigureAwait(false);
-        }
-
-        private async Task<bool> HasPrivilegedPrivacyAccessAsync(int targetUserId, int viewerUserId)
-        {
-            if (viewerUserId <= 0)
-            {
-                return false;
-            }
-
-            if (targetUserId == viewerUserId)
-            {
-                return true;
-            }
-
-            if (await this.IsModeratorAsync(viewerUserId).ConfigureAwait(false))
-            {
-                return true;
-            }
-
-            return await this.IsActiveStaffAsync(viewerUserId).ConfigureAwait(false);
         }
     }
 }

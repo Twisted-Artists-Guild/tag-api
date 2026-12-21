@@ -74,15 +74,23 @@ public class UserDetailsController : ControllerBase
     }
 
     [HttpGet("{id}/private")]
-    public async Task<ActionResult<UserPrivateDetailsResponse>> GetPrivate(int id, [FromQuery] int viewerUserId)
+    [Authorize]
+    public async Task<ActionResult<UserPrivateDetailsResponse>> GetPrivate(int id)
     {
+        // The viewer comes from the token: a viewer id sent in the request is never trusted.
+        var viewerId = VenueAccess.GetUserId(this.User);
+        if (viewerId == null)
+        {
+            return this.Unauthorized();
+        }
+
         var user = await this.context.Set<User>().FindAsync(id).ConfigureAwait(false);
         if (user == null)
         {
             return this.NotFound();
         }
 
-        if (!await this.HasPrivilegedDetailsAccessAsync(id, viewerUserId).ConfigureAwait(false))
+        if (!await ModeratorAccess.CanAccessUserDataAsync(this.context, this.User, viewerId.Value, id).ConfigureAwait(false))
         {
             return this.Forbid();
         }
@@ -91,8 +99,15 @@ public class UserDetailsController : ControllerBase
     }
 
     [HttpGet("by-username/{username}/private")]
-    public async Task<ActionResult<UserPrivateDetailsResponse>> GetPrivateByUsername(string username, [FromQuery] int viewerUserId)
+    [Authorize]
+    public async Task<ActionResult<UserPrivateDetailsResponse>> GetPrivateByUsername(string username)
     {
+        var viewerId = VenueAccess.GetUserId(this.User);
+        if (viewerId == null)
+        {
+            return this.Unauthorized();
+        }
+
         var normalizedUsername = NormalizeUsername(username);
         if (string.IsNullOrWhiteSpace(normalizedUsername))
         {
@@ -108,7 +123,7 @@ public class UserDetailsController : ControllerBase
             return this.NotFound();
         }
 
-        if (!await this.HasPrivilegedDetailsAccessAsync(user.UserID, viewerUserId).ConfigureAwait(false))
+        if (!await ModeratorAccess.CanAccessUserDataAsync(this.context, this.User, viewerId.Value, user.UserID).ConfigureAwait(false))
         {
             return this.Forbid();
         }
@@ -192,14 +207,22 @@ public class UserDetailsController : ControllerBase
     }
 
     [HttpPost("reserve-username")]
+    [Authorize]
     [ProducesResponseType(StatusCodes.Status201Created)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<UserUsernameReservationResponse>> ReserveUsername([FromBody] UserUsernameReservationRequest request)
     {
         if (!ModelState.IsValid)
         {
             return this.BadRequest(ModelState);
+        }
+
+        var callerId = VenueAccess.GetUserId(this.User);
+        if (callerId == null)
+        {
+            return this.Unauthorized();
         }
 
         var normalizedUsername = NormalizeUsername(request.Username);
@@ -221,6 +244,12 @@ public class UserDetailsController : ControllerBase
         if (authUser == null)
         {
             return this.BadRequest("No NextAuth user found for the provided email.");
+        }
+
+        // You can only reserve a username on your own account, never on someone else's by naming their email.
+        if (authUser.Id != callerId.Value)
+        {
+            return this.Forbid();
         }
 
         if (!await this.IsUsernameUniqueAsync(normalizedUsername, authUser.Id).ConfigureAwait(false))
@@ -281,8 +310,10 @@ public class UserDetailsController : ControllerBase
     }
 
     [HttpPatch("{id}/update-username")]
+    [Authorize]
     [ProducesResponseType(StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(StatusCodes.Status403Forbidden)]
     [ProducesResponseType(StatusCodes.Status404NotFound)]
     [ProducesResponseType(StatusCodes.Status409Conflict)]
     public async Task<ActionResult<UserUsernameReservationResponse>> UpdateUsername(int id, [FromBody] UserUsernameUpdateRequest request)
@@ -290,6 +321,18 @@ public class UserDetailsController : ControllerBase
         if (!ModelState.IsValid)
         {
             return this.BadRequest(ModelState);
+        }
+
+        // You can rename yourself; moderators and admins can rename anyone.
+        var callerId = VenueAccess.GetUserId(this.User);
+        if (callerId == null)
+        {
+            return this.Unauthorized();
+        }
+
+        if (callerId.Value != id && !await ModeratorAccess.CanAdministerAsync(this.context, this.User, callerId.Value).ConfigureAwait(false))
+        {
+            return this.Forbid();
         }
 
         var authUserExists = await this.context.NextAuthUsers
@@ -593,54 +636,6 @@ public class UserDetailsController : ControllerBase
         this.context.Set<UserPreference>().Add(userPreference);
 
         await this.context.SaveChangesAsync().ConfigureAwait(false);
-    }
-
-    private async Task<bool> IsModeratorAsync(int userId)
-    {
-        if (userId <= 0)
-        {
-            return false;
-        }
-
-        return await this.context.Users
-            .Where(u => u.UserID == userId)
-            .Select(u => u.Moderator)
-            .FirstOrDefaultAsync()
-            .ConfigureAwait(false);
-    }
-
-    private async Task<bool> IsActiveStaffAsync(int userId)
-    {
-        if (userId <= 0)
-        {
-            return false;
-        }
-
-        var now = DateTime.UtcNow;
-
-        return await this.context.Staffs
-            .AnyAsync(staff => staff.UserID == userId && staff.Active && (!staff.LeaveDate.HasValue || staff.LeaveDate.Value > now))
-            .ConfigureAwait(false);
-    }
-
-    private async Task<bool> HasPrivilegedDetailsAccessAsync(int targetUserId, int viewerUserId)
-    {
-        if (viewerUserId <= 0)
-        {
-            return false;
-        }
-
-        if (viewerUserId == targetUserId)
-        {
-            return true;
-        }
-
-        if (await this.IsModeratorAsync(viewerUserId).ConfigureAwait(false))
-        {
-            return true;
-        }
-
-        return await this.IsActiveStaffAsync(viewerUserId).ConfigureAwait(false);
     }
 }
 

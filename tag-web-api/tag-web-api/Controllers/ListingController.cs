@@ -78,9 +78,16 @@ namespace TAGWEBAPI.Controllers
         }
 
         [HttpGet("admin/unpublished")]
-        public async Task<ActionResult<IEnumerable<Listing>>> GetUnpublished([FromQuery] int moderatorUserId)
+        public async Task<ActionResult<IEnumerable<Listing>>> GetUnpublished()
         {
-            if (!await IsModeratorAsync(moderatorUserId).ConfigureAwait(false))
+            // The caller comes from the token: a moderator id sent in the request is never trusted.
+            var callerId = VenueAccess.GetUserId(User);
+            if (callerId == null)
+            {
+                return Unauthorized();
+            }
+
+            if (!await ModeratorAccess.CanAdministerAsync(_context, User, callerId.Value).ConfigureAwait(false))
             {
                 return Forbid();
             }
@@ -504,20 +511,6 @@ namespace TAGWEBAPI.Controllers
             return string.IsNullOrWhiteSpace(value)
                 ? string.Empty
                 : value.Trim().ToLowerInvariant();
-        }
-
-        private async Task<bool> IsModeratorAsync(int userId)
-        {
-            if (userId <= 0)
-            {
-                return false;
-            }
-
-            return await _context.Users
-                .Where(u => u.UserID == userId)
-                .Select(u => u.Moderator)
-                .FirstOrDefaultAsync()
-                .ConfigureAwait(false);
         }
 
         private async Task HydrateListingArtistsAsync(IEnumerable<Listing> listings)
