@@ -1,178 +1,149 @@
-# Content reports API
+# Content reports, moderation and private user data API
 
-Users report content (listings, artists, comments, events and so on) and moderators review the reports and take action.
-This page covers the API (feature tag-web#248). The website side and the manual test guide are in `docs/moderation.md` in the
-**tag-web** repo.
+GitHub feature #248 (stories #504, #505, #507, #508, #509). The website guide, with step by step UI tests, is in the `tag-web` repo:
+`docs/moderation.md`. This page is the API reference for what changed. No database script was added.
 
-## Who can do what
+## 1. Principles
 
-| Endpoint | Who |
+- **Identity comes from the sign-in token only** (`VenueAccess.GetUserId(User)`). Request parameters that named the caller
+  (`reporterUserId`, `staffId`, `moderatorUserId`, `viewerUserId`) were removed or are ignored.
+- **Moderator** = `Users.Moderator = true` (`VenueAccess.IsStaffAsync`). **Admin** = the `admin` role claim (`roles` claim or `IsInRole`),
+  checked by `ModeratorAccess.IsAdmin`. Nothing else, including a `Staffs` row on its own, grants moderation rights.
+- Refusals: **401** signed out; **404** on moderation endpoints for non-moderators (hides existence); **403** on user-data endpoints.
+- Notifications and audit writes are best effort for notifications and mandatory for role changes.
+
+## 2. Access matrix
+
+| Endpoint group | Signed out | Ordinary user | Active staff, not moderator | Moderator | Admin claim |
+|---|---|---|---|---|---|
+| `POST ContentReport` | 401 | Yes | Yes | Yes | Yes |
+| Other `ContentReport` routes | 401 | 404 | 404 | Yes | Yes |
+| `api/moderators` | 401 | 404 | 404 | Yes | Yes |
+| `Staff` POST/PUT/DELETE | 401 | 404 | 404 | Yes | Yes |
+| `Staff` GET | Public | Public | Public | Public | Public |
+| `user-details` private + `userprivacy` (own data) | 401 | Own only | Anyone | Anyone | Anyone |
+| `userprivacy` list | 401 | 403 | 403 | Yes | Yes |
+| `user-details` PUT | 401 | Own, safe fields | Own, safe fields | Anyone, with privileged fields | Same |
+| `admin/unpublished` lists | 401 | 403 | 403 | Yes | Yes |
+
+"Active staff" for private data means an active, non-departed `Staffs` row (`ModeratorAccess.CanAccessUserDataAsync`: self, admin, moderator or active staff).
+
+## 3. Content reports (#504)
+
+Controller `ContentReportController`, class-level `[Authorize]`.
+
+| Endpoint | Before | Now |
+|---|---|---|
+| `POST api/ContentReport` | Open to anyone; body or query supplied the reporter | Any signed-in user. Reporter = token. Validated (below). Returns 201. Notifies moderators (section 6). |
+| `GET api/ContentReport` | Open | Moderators only. Filters `status`, `targetType`, `priority`, `assignedStaffId`, `page`, `pageSize` (clamped 1 to 100). |
+| `GET api/ContentReport/{id}` | Open | Moderators only (404 otherwise). |
+| `GET api/ContentReport/by-target/{type}/{id}` | Open | Moderators only. |
+| `PATCH api/ContentReport/{id}/status` | Open | Moderators only. Status and priority validated. Resolved or Dismissed counts as a hand-over (section 6). |
+| `POST api/ContentReport/action` | Open, `staffId` in the body | Moderators only. Attributed to the caller's **active** `Staffs` row; **409** with a message if none. |
+
+**Validation (`ContentReportRules`)**
+
+| Field | Rule |
 |---|---|
-| `POST /api/ContentReport` | Any signed-in user. |
-| `GET /api/ContentReport`, `GET /api/ContentReport/{id}`, `GET /api/ContentReport/by-target/{type}/{id}` | Moderators only. |
-| `PATCH /api/ContentReport/{id}/status`, `POST /api/ContentReport/action` | Moderators only. |
+| `targetType` | One of `Listing, Artist, User, Comment, Message, Blog, Event, FeedPost, Vendor, Venue, Contest` (case-insensitive, stored in canonical case) |
+| `targetURL` | Optional. A site path starting with `/` only (not `//`, no scheme or host) |
+| `description` | At most 2000 characters (the form allows 500) |
+| `labels` | At most 20 |
+| `status` | `New`, `UnderReview`, `Resolved`, `Dismissed` |
+| `priority` | 0 to 3 (Low, Normal, High, Critical). New reports default to 1 |
+| `actionType` | `Block, Suspend, RemoveContent, ChangeTags, Escalate, Dismiss, Note` |
+| `note`, `metadata` | Length limited |
 
-- A **moderator** is a user with `Users.Moderator` set, the same rule the rest of the API uses for staff.
-- The controller requires sign-in. Anonymous callers get 401. Signed-in users who are not moderators get **404**, so the reports are not
-  revealed.
-- The reporter and the acting staff member come from the **token**. The old `reporterUserId` and `staffId` query parameters no longer
-  exist and are ignored if sent.
+**Actions:** Block and RemoveContent hide the item and resolve the report; Suspend suspends the owner and resolves; ChangeTags edits tags and
+resolves; Escalate sets priority 3 and UnderReview; Dismiss sets Dismissed; Note records text only. Each writes a `ModerationActions` row.
 
-## Rules
+## 4. Moderators and role elevation (#505)
 
-**Reporting** (`POST`)
-- `targetType` must be one of Listing, Artist, User, Comment, Message, Blog, Event, FeedPost, Vendor, Venue, Contest (any letter case; it is saved in the canonical case).
-- `targetID` must be greater than 0. Description is trimmed, up to 2000 characters, and may be empty if labels are chosen. At most 20 labels; unknown or repeated labels are ignored.
-- `targetURL` is optional and must be a **path on this site** (starts with one `/`, no `//`, no backslash, no control characters, up to 500 characters).
-- Errors return 400 with `{ message }`.
+### `ModeratorsController` (new, `api/moderators`)
+Callers must be a moderator or an admin (others get 404, signed out 401).
 
-**Listing** (`GET /api/ContentReport`): `pageSize` is limited to 1 to 100 and `page` to 1 or more.
+| Endpoint | Behaviour |
+|---|---|
+| `GET api/moderators` | Lists users with the flag: id, username, name, email, whether they have an active staff record. |
+| `PUT api/moderators/{userId}` | Sets the flag. Makes sure an active `Staffs` row exists (reuses an active one, reactivates a former one, or creates one with the staff role named `Moderator`). Granting twice is harmless and writes no second audit row. 404 for an unknown user. |
+| `DELETE api/moderators/{userId}` | Clears the flag. Keeps the staff row. **409** if it would remove the last moderator. |
 
-**Status update** (`PATCH`): status must be New, UnderReview, Resolved or Dismissed; priority 0 to 3; resolution note up to 1000 characters; an assigned staff member must exist and be active.
-
-**Actions** (`POST /action`): action type must be Block, Suspend, RemoveContent, ChangeTags, Escalate, Dismiss or Note; note up to 1000 and metadata up to 2000 characters.
-The action is attributed to the caller's own **active `Staffs` record** (found from the token). A moderator with no active staff record gets
-**409** with a message and nothing is saved, because every moderation action must name a staff member.
-
-## Before deploying
-
-Moderation used to be open to everyone, so access is now limited to users flagged as moderators. Check who this affects:
+Every real change writes a critical `Logs` row with tags `scope=audit;entity=user;event=moderator;operation=grant|revoke`, naming the actor and the target.
 
 ```sql
--- People with a staff record who are NOT moderators: they lose access to the moderation page.
-SELECT s."StaffID", s."UserID", u."Username" FROM "Staffs" s JOIN "Users" u ON u."UserID" = s."UserID" WHERE s."Active" AND NOT u."Moderator";
-
--- Moderators with no active staff record: they can read reports but get 409 when taking actions.
-SELECT u."UserID", u."Username" FROM "Users" u WHERE u."Moderator" AND NOT EXISTS (SELECT 1 FROM "Staffs" s WHERE s."UserID" = u."UserID" AND s."Active");
+SELECT "LogTimestamp","ShortText","LoggedData" FROM "Logs" WHERE "Tags" LIKE '%event=moderator%' ORDER BY "LogTimestamp" DESC;
 ```
 
-No schema change and no script.
-
-## Tests
-
-`tests/36_ContentReportSecurityTests.cs`: reporter comes from the token, input validation, 401 for anonymous callers and 404 for
-non-moderators on every moderator endpoint, paging limits, actions attributed to the caller's staff record (409 without one), status
-validation, and a check that the controller requires sign-in and no action opts out.
-Run: `cd tag-web-api\tag-web-api\tests; dotnet test -c Release --filter "FullyQualifiedName~ContentReport"`.
-
-## Moderator elevation (tag-web#505)
-
-The moderator role (`Users.Moderator`) can now only be granted or removed through `api/moderators`. Callers must be a moderator or hold the
-`admin` role in their token; everyone else gets 404 (anonymous callers 401).
-
-| Endpoint | Behavior |
-|---|---|
-| `GET /api/moderators` | The current moderators (`userId`, `username`, `preferredName`, `hasActiveStaffRecord`). No emails. |
-| `PUT /api/moderators/{userId}` | Grant. Sets the flag and makes sure the person has an **active staff record**: it reuses one, reactivates an inactive one, or creates one with the staff role named "Moderator" (if that role is missing, no record is created and `hasActiveStaffRecord` is false). Safe to repeat; a repeat with nothing to change writes no audit row. 404 for an unknown user. |
-| `DELETE /api/moderators/{userId}` | Revoke. Removing someone who is not a moderator is a no-op (204). **The last moderator cannot be removed** (409). The staff record is left as it is. |
-
-Every grant and revoke writes a critical audit row to `Logs` in the same save as the change:
-`Tags = scope=audit;entity=user;event=moderator;operation=grant|revoke`, `UserID` = the affected user,
-`LoggedData = actingUserId=..;targetUserId=..` (grant adds `staffRecord=created|existing|reactivated|none`). To list them:
-`SELECT "LogTimestamp","ShortText","LoggedData" FROM "Logs" WHERE "Tags" LIKE '%event=moderator%' ORDER BY "LogTimestamp" DESC;`
-
-The first moderator of a new database is still set directly in SQL (`UPDATE "Users" SET "Moderator" = true WHERE "UserID" = ...`) or by
-someone holding the admin role.
-
-### Other endpoints that could set the role or act as a moderator
-
-| Endpoint | Now |
-|---|---|
-| `PUT /api/user-details/{id}` | Sign-in required. You may edit **your own** profile; moderators and admins may edit others. Only moderators and admins can change the membership fields (ban fields, `BoardValidated`, `ArtistInGoodStanding`, `IsModerationBlocked`, `Joined`); for everyone else they are ignored. **Nobody changes `Moderator` here**, the field in the request is ignored. Other people's profiles: 403. |
-| `DELETE /api/user-details/{id}` | You may delete yourself; moderators and admins may delete others. Others get 403. |
-| `POST /api/user-details` | Moderators and admins only, and `Moderator` is always saved as false. Anonymous callers get 401. |
-| `GET /api/user-details/admin/unpublished` | Moderators and admins only. The `moderatorUserId` query parameter is gone: the caller comes from the token. |
-| `POST`, `PUT`, `DELETE /api/Staff` | Moderators and admins only (others 404). Reading the staff list stays public as before. |
-
-### Handled in story #509
-
-The private user data gaps found here are fixed in "Private user data and usernames (tag-web#509)" below.
-
-### Tests
-
-`tests/37_ModeratorElevationTests.cs` covers the profile fields, 401 and 403 cases, create, delete and the unpublished list, the staff writes,
-and grant and revoke (audit rows, staff record handling, admin claim, last moderator).
-Run: `cd tag-web-api\tag-web-api\tests; dotnet test -c Release --filter "FullyQualifiedName~ModeratorElevation"`.
-
-## Notifications to moderators (tag-web#507)
-
-When someone files a report, every moderator except the reporter gets a notification that there is new activity in the moderation portal.
-There is **no on-shift flag**: all moderators are told. It uses the same `UserNotifications` table, list endpoint (`GET /api/notifications`) and
-header bell as event notifications, so there is no schema change and no script.
-
-| Field | Value |
-|---|---|
-| `Kind` | `ContentReportNew` |
-| `Title`, `Body` | "New content report to review", "New {Listing, Artist, ...} report. Open the moderation portal to review it." Only the known target type is put in the text, never anything the reporter typed. |
-| `Url` | `/portal/staff/moderation` |
-| `DedupeKey` | `content-report-new:{reportId}:{moderatorUserId}`, so the same report never notifies a moderator twice |
-
-- Who: users with `Moderator` set, not banned (`MembershipBanned`), and not the reporter.
-- It is **best effort**: `ModerationNotifier` swallows its own errors and the controller guards the call, so a notification problem never stops a report from being saved.
-- Moderators who are online are pinged over the existing notification channel so the bell refreshes.
-- One notification is made per report. If many reports arrive, moderators get one each.
-
-Tests: `tests/38_ContentReportNotificationTests.cs`.
-
-## Notifications when a report is handled (tag-web#508)
-
-When a report moves from open (New or UnderReview) to **Resolved** or **Dismissed**, by a moderation action (Block, RemoveContent, Suspend,
-ChangeTags, Dismiss) or by `PATCH /api/ContentReport/{id}/status`:
-
-| Who | Notification |
-|---|---|
-| The person who reported it | `Kind = ContentReportReviewed`, "Your report was reviewed", "Thank you for helping keep TAG safe. A moderator has reviewed your report.", `Url = /portal/user`. Same text for every outcome; no moderator name, notes or decision. Skipped if the reporter is the moderator who did it, or no longer exists. |
-| Every other moderator | `Kind = ContentReportHandled`, "Content report handled", "A {type} report was resolved|dismissed. See the moderation portal for details.", `Url = /portal/staff/moderation`. Not sent to the moderator who did it, the reporter, or banned moderators. |
-
-- **Only the hand-over counts.** Notes, Escalate, assigning, priority changes, or repeating a final status send nothing.
-- `DedupeKey` is `content-report-reviewed:{reportId}:{stamp}` and `content-report-handled:{reportId}:{stamp}:{moderatorUserId}`, where `stamp` is the
-  report's `UpdatedAt` ticks. The same hand-over never notifies twice, but a report that is reopened and handled again does.
-- Best effort, like story #507: failures are swallowed and the moderation change stands.
-- No schema change and no script.
-
-Tests: `tests/39_ContentReportResolutionNotificationTests.cs`.
-
-## Private user data and usernames (tag-web#509)
-
-These endpoints used to trust a user id sent in the request (`viewerUserId`, `moderatorUserId`) or had no authorization, so anyone could
-read another person's private details by naming them or a moderator, or change another person's username. The caller now always comes from
-the **token**. Those query parameters no longer exist and are ignored if sent.
-
-**Who may see or change a user's private data** (`ModeratorAccess.CanAccessUserDataAsync`): that user, a holder of the `admin` role, a moderator, or
-an **active** staff member (one who has not left). Everyone else gets 403; anonymous callers get 401.
-
-| Endpoint | Rule now |
-|---|---|
-| `GET /api/user-details/{id}/private`, `GET /api/user-details/by-username/{username}/private` | Sign-in required. Allowed for the people above. |
-| `POST /api/user-details/reserve-username` | Sign-in required, and the email in the request must belong to **your own** account (403 otherwise, 400 if no account has that email). New registrations keep working because the new user is signed in when they reserve. |
-| `PATCH /api/user-details/{id}/update-username` | Sign-in required. You can rename yourself; moderators and admins can rename anyone. |
-| `GET /api/UserPrivacy` (all settings) | Moderators and admins only. The `moderatorUserId` parameter is gone. |
-| `GET /api/UserPrivacy/{id}`, `GET .../by-user/{userId}`, `POST`, `PUT /{id}`, `DELETE /{id}` | Sign-in required, allowed for the people above. The `viewerUserId` parameter is gone. |
-| `GET /api/Artist/admin/unpublished`, `GET /api/Listing/admin/unpublished`, `GET /api/Vendor/admin/unpublished` | Moderators and admins only. The `moderatorUserId` parameter is gone. |
-
-### Audit of the rest of the API (not changed here)
-
-A search of all controllers for a user id passed in the query string found the endpoints below. **None of them was changed in this story.**
-Some already check the caller; the ones marked **trusts the query** compare against the id in the request, so they can be called on behalf of
-someone else by naming them. They need their own story, and the messaging ones are the most sensitive:
-
-| Controller | Endpoint | State |
+### `UserDetailsController`
+| Endpoint | Before | Now |
 |---|---|---|
-| `ConversationsController` | `GET api/conversations?userId=`, `GET .../unread-total?userId=`, `DELETE api/conversations/{id}?userId=` | **trusts the query** (private messages) |
-| `MessagesController` | `DELETE api/messages/{id}?userId=` | **trusts the query** |
-| `FeedController` | `DELETE api/Feed/{id}?userId=`, `POST .../suggest-hello-world?userId=`, list filter `userId` | **trusts the query** |
-| `CommentsController` | `DeleteComment(id, userId)` and the listing endpoint with `userId` | to be checked |
-| `ImpressionController` | an endpoint with `userId` | to be checked |
-| `OrderController`, `CartController` | `GET api/Order/{id}?userId=&artistId=`, `GET api/Cart?userId=` | already safe: the id in the request is compared with the caller from the token |
+| `PUT user-details/{id}` | Any signed-in user could change any user, including `Moderator` | Self or moderator. Ban fields, `BoardValidated`, `ArtistInGoodStanding`, `IsModerationBlocked` and `Joined` change only for a moderator. **`Moderator` is never changed here.** Others are ignored, not errors. |
+| `DELETE user-details/{id}` | Any signed-in user | Self or moderator (else 403). |
+| `POST user-details` | Open | Moderators only (401 signed out, 403 others). `Moderator` is forced to false. |
+| `GET user-details/admin/unpublished` | Took a moderator id in the query | Uses the token; moderator or admin only. |
 
-### Tests
+### `StaffController`
+POST, PUT and DELETE need a moderator or admin (404 otherwise). GET stays public.
 
-`tests/40_PrivateUserDataSecurityTests.cs`: private details for every kind of caller (owner, other user, moderator, active and former staff, admin,
-anonymous), every privacy endpoint, username reserve and update (including a brand new registration), the three unpublished lists, and a
-check that none of these controllers has a `viewerUserId` or `moderatorUserId` parameter any more.
-Run: `cd tag-web-api\tag-web-api\tests; dotnet test -c Release --filter "FullyQualifiedName~PrivateUserData"`.
+## 5. Private user data and usernames (#509)
 
-## Related
+| Endpoint | Before | Now |
+|---|---|---|
+| `GET user-details/{id}/private` | `viewerUserId` in the query | Token. Self, moderator, admin or active staff (else 403). |
+| `GET user-details/by-username/{u}/private` | same | same |
+| `UserPrivacyController` (whole class) | Used `moderatorUserId` and `viewerUserId` from the request | Class `[Authorize]`; checks use the token. The full list is moderator or admin only; per-user reads and writes are self or moderator or admin. |
+| `GET Artist/admin/unpublished`, `GET Listing/admin/unpublished`, `GET Vendor/admin/unpublished` | `moderatorUserId` in the query | Token; moderator or admin only (403 otherwise). |
+| `POST user-details/reserve-username` | Anyone could reserve a name for any email | The email's NextAuth id must equal the caller (403 otherwise). |
+| `PATCH user-details/{id}/update-username` | Any signed-in user | Self, moderator or admin. |
 
-Stories #504, #505, #507 and #508 make up feature #248. The on/off-shift toggle (#506) is deferred. #509 closes the private user data gaps, and the
-remaining `userId`-in-the-query endpoints above are the next step.
+**Web side:** server pages `join`, `join/user`, `portal/user` and `portal/user/profile` now call these with the session token
+(`fetchJsonWithSession`). Deploy the website with the API.
+
+## 6. Notifications (#507, #508)
+
+Class `ModerationNotifier` (best effort: failures are logged and never block the report or action; methods are virtual so tests can inject failures).
+Rows go to `UserNotifications` (script 427) and a ping is sent over the realtime hub so the bell refreshes.
+
+| Kind | When | Recipients | Title / Body | Url | `DedupeKey` |
+|---|---|---|---|---|---|
+| `ContentReportNew` | Report created | Every moderator, excluding the reporter and banned (`MembershipBanned`) | "New content report to review" / "New {Type} report. Open the moderation portal to review it." | `/portal/staff/moderation` | `content-report-new:{reportId}:{userId}` |
+| `ContentReportReviewed` | Open to Resolved or Dismissed (via action or status PATCH) | The reporter (not if they are the actor) | "Your report was reviewed" / generic thanks text. No outcome, note or moderator name | `/portal/user` | includes `report.UpdatedAt.Ticks` |
+| `ContentReportHandled` | Same hand-over | Other moderators, excluding the actor, the reporter and banned | "Content report handled" / "A {Type} report was resolved or dismissed. See the moderation portal for details." | `/portal/staff/moderation` | includes `report.UpdatedAt.Ticks` |
+
+A hand-over is only the open to final transition (`ContentReportRules.IsFinal`). Notes, escalation, assigning, priority changes and repeating a final status send nothing. A reopened report that is handled again notifies again (the key changes). `NotificationKinds` in `Models/Event/UserNotification.cs`.
+
+## 7. Before deploying
+
+Run both on the target database and act on the results:
+
+```sql
+-- Staff who are not flagged moderators: they lose access to moderation
+SELECT u."UserID", u."Username" FROM "Staffs" s JOIN "Users" u ON u."UserID" = s."UserID"
+ WHERE s."Active" AND NOT u."Moderator";
+
+-- Moderators with no active staff record: they can read but not act
+SELECT u."UserID", u."Username" FROM "Users" u
+ WHERE u."Moderator" AND NOT EXISTS (SELECT 1 FROM "Staffs" s WHERE s."UserID" = u."UserID" AND s."Active");
+```
+
+- Make sure at least one user is a moderator or holds the admin role, because the flag can no longer be set from a profile.
+- The staff role named `Moderator` must exist in `StaffRoles` for grants to create staff records.
+- Deploy the API and the website together.
+
+## 8. Still not fixed (tracked in #516 and #517)
+
+These endpoints still trust a user id from the request: `GET api/conversations?userId=`, `unread-total` and `DELETE` for conversations, message delete, feed delete, `suggest-hello-world` and the feed list filter, comments and impressions. The cart and order endpoints are already safe because they compare the request id with the token.
+
+## 9. Tests
+
+`cd tag-web-api\tag-web-api\tests; dotnet test -c Release` (full suite: 1060 passing when this was written). Feature files:
+
+| File | Covers |
+|---|---|
+| `36_ContentReportSecurityTests.cs` | Auth, validation, token identity, moderator-only routes, action attribution, 409 without a staff record |
+| `37_ModeratorElevationTests.cs` | Grant, revoke, last moderator, audit rows, profile PUT, DELETE, POST, staff controller |
+| `38_ContentReportNotificationTests.cs` | New report recipients, exclusions, dedupe, failure isolation |
+| `39_ContentReportResolutionNotificationTests.cs` | Hand-over only, reporter and moderator recipients, reopen, no leakage |
+| `40_PrivateUserDataSecurityTests.cs` | Private data and privacy access, usernames, unpublished lists, spoof attempts |
+
+Filter: `--filter "FullyQualifiedName~ContentReport|FullyQualifiedName~ModeratorElevation|FullyQualifiedName~PrivateUserData"`.
