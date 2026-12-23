@@ -149,6 +149,8 @@ namespace TAGWEBAPI.Data
 
         public DbSet<Venue> Venues { get; set; }
 
+        public DbSet<UserFavorite> UserFavorites { get; set; }
+
         public DbSet<Vote> Votes { get; set; }
 
         public DbSet<ContentWarningGroup> ContentWarningGroups { get; set; }
@@ -257,6 +259,7 @@ namespace TAGWEBAPI.Data
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.CountryBusinessProfileConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.CountryTaxIdTypeConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessPersonConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.UserFavoriteConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessOwnershipConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessEmploymentConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessRoleConfiguration());
