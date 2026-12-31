@@ -34,10 +34,12 @@ public class FriendsController : ControllerBase
     public const int MaxPageSize = 100;
 
     private readonly TAGDBContext context;
+    private readonly FriendNotifier notifier;
 
-    public FriendsController(TAGDBContext context)
+    public FriendsController(TAGDBContext context, NotificationPinger? pinger = null, FriendNotifier? notifier = null)
     {
         this.context = context;
+        this.notifier = notifier ?? new FriendNotifier(context, pinger);
     }
 
     private class FriendRow
@@ -139,6 +141,15 @@ public class FriendsController : ControllerBase
             return this.BadRequest(new { message = "You cannot send a friend request to yourself." });
         }
 
+        var canAsk = await this.context.Users.AsNoTracking()
+            .AnyAsync(u => u.UserID == me.Value && !u.MembershipBanned && !u.IsModerationBlocked && !u.HideFromPublic)
+            .ConfigureAwait(false);
+        if (!canAsk)
+        {
+            // Hidden members do not show in anyone's lists, so a request from them could never be answered.
+            return this.StatusCode(StatusCodes.Status403Forbidden, new { message = "Your profile must be visible to send friend requests." });
+        }
+
         var target = await this.context.Users.AsNoTracking()
             .Where(u => u.UserID == request.UserId && !u.MembershipBanned && !u.IsModerationBlocked && !u.HideFromPublic)
             .Select(u => u.UserID)
@@ -168,7 +179,8 @@ public class FriendsController : ControllerBase
             return this.Conflict(new { message = $"You have {MaxPendingOutgoing} requests waiting for an answer. Cancel some before sending more." });
         }
 
-        this.context.Friendships.Add(new Friendship { RequesterUserID = me.Value, AddresseeUserID = request.UserId, Status = Friendship.Pending, CreatedAt = DateTime.UtcNow });
+        var friendship = new Friendship { RequesterUserID = me.Value, AddresseeUserID = request.UserId, Status = Friendship.Pending, CreatedAt = DateTime.UtcNow };
+        this.context.Friendships.Add(friendship);
         try
         {
             await this.context.SaveChangesAsync().ConfigureAwait(false);
@@ -179,6 +191,7 @@ public class FriendsController : ControllerBase
             return this.Conflict(new { message = "A request between you and this member already exists." });
         }
 
+        await this.NotifyAsync(() => this.notifier.RequestSentAsync(friendship.FriendshipID, me.Value, request.UserId)).ConfigureAwait(false);
         return this.StatusCode(StatusCodes.Status201Created, new { userId = request.UserId, status = "RequestSent" });
     }
 
@@ -201,6 +214,7 @@ public class FriendsController : ControllerBase
         friendship.Status = Friendship.Accepted;
         friendship.RespondedAt = DateTime.UtcNow;
         await this.context.SaveChangesAsync().ConfigureAwait(false);
+        await this.NotifyAsync(() => this.notifier.RequestAcceptedAsync(friendship.FriendshipID, friendship.RequesterUserID, me.Value)).ConfigureAwait(false);
         return this.Ok(new { userId = friendship.RequesterUserID, status = "Friends" });
     }
 
@@ -264,6 +278,19 @@ public class FriendsController : ControllerBase
         }
 
         return this.NoContent();
+    }
+
+    // A notification must never make the friend action fail: the change is already saved.
+    private async Task NotifyAsync(Func<Task> send)
+    {
+        try
+        {
+            await send().ConfigureAwait(false);
+        }
+        catch (Exception)
+        {
+            // The member will still see the request on the Friends page.
+        }
     }
 
     private Task<Friendship?> FindPairAsync(int me, int other, bool asTracking)
