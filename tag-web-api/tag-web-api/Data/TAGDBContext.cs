@@ -91,8 +91,6 @@ namespace TAGWEBAPI.Data
 
         public DbSet<Linker_TransactionLineItem> Linker_TransactionLineItems { get; set; }
 
-        public DbSet<Linker_UserFavorite> Linker_UserFavorites { get; set; }
-
         public DbSet<Linker_VendorToUser> Linker_VendorToUsers { get; set; }
 
         public DbSet<Listing> Listings { get; set; }
@@ -148,6 +146,8 @@ namespace TAGWEBAPI.Data
         public DbSet<Vendor> Vendors { get; set; }
 
         public DbSet<Venue> Venues { get; set; }
+
+        public DbSet<UserFavorite> UserFavorites { get; set; }
 
         public DbSet<Vote> Votes { get; set; }
 
@@ -257,6 +257,7 @@ namespace TAGWEBAPI.Data
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.CountryBusinessProfileConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.CountryTaxIdTypeConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessPersonConfiguration());
+            modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.UserFavoriteConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessOwnershipConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessEmploymentConfiguration());
             modelBuilder.ApplyConfiguration(new TAGWEBAPI.Models.Configurations.BusinessRoleConfiguration());
