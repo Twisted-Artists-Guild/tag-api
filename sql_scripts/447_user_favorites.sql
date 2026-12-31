@@ -1,8 +1,9 @@
 -- Story tag-web#521 (feature #142): favorites of a member.
 -- "UserFavorites" holds one row per member per favorited item. "TargetType" is Artist, Listing, Venue or Event and "TargetID" is the id of
--- that item; the API checks the item exists and is public, so there is no foreign key to the four item tables. The older, unused
--- "Linker_UserFavorites" table (artist plus listing only) is left untouched.
+-- that item; the API checks the item exists and is public, so there is no foreign key to the four item tables.
 -- Idempotent: safe to re-run. No existing data is changed.
+--
+-- The older, unused "Linker_UserFavorites" table (artist plus listing only) is dropped by script 448 when it is empty.
 --
 -- Run against the right database first and check which server you are on:
 --   SELECT current_database(), inet_server_addr();

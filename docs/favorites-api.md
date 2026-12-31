@@ -15,7 +15,9 @@ is in the `tag-web` repo (`docs/favorites.md`, added by story #525).
 
 Script `sql_scripts/447_user_favorites.sql` (idempotent) creates `"UserFavorites"` (`UserFavoriteID`, `UserID`, `TargetType`, `TargetID`,
 `FavoriteDate`) with a unique index on user + type + target and a check on the four types. `447_user_favorites_remove.sql` drops it (local only).
-The older `"Linker_UserFavorites"` table (artist plus listing, no endpoints that are safe) is empty, unused and left alone.
+The older `"Linker_UserFavorites"` table (artist plus listing only) and its unsecured controller `api/Linker_UserFavorite` were never used. They were removed in story #527:
+the controller, model, configuration and `DbSet` are deleted, and `sql_scripts/448_drop_unused_linker_user_favorites.sql` drops the table **only if it is empty** (if it holds rows it is
+kept and a notice is printed). The script is idempotent and has no `_remove` pair, because it only deletes an empty, unused table.
 
 Run the script before deploying the API:
 
