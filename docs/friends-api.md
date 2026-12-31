@@ -36,10 +36,23 @@ SELECT current_database(), inet_server_addr();
 | `GET api/friends` | My accepted friends, newest first. |
 | `GET requests/incoming` | Requests sent to me, newest first. |
 | `GET requests/outgoing` | Requests I sent, newest first. |
+| `GET presence?limit=50` | My accepted friends with `{ userId, username, displayName, online, lastSeenAt }`, most recently seen first (so online friends come first), at most `limit` (default 50, up to 100). Only accepted friends are ever included; banned, blocked and hidden members are left out. |
 
 The three lists take `page` (default 1) and `pageSize` (default 25, at most 100) and return `{ items, total, page, pageSize }`. Each item is
-`{ userId, username, displayName, since }` where `displayName` is the preferred name, else first name, else username, and `since` is when the
-friendship was accepted (or the request was made).
+`{ userId, username, displayName, since, online, lastSeenAt }` where `displayName` is the preferred name, else first name, else username, and `since` is when the
+friendship was accepted (or the request was made). `online` and `lastSeenAt` are filled in **only for the friends list**; they are `null` in the request lists.
+
+## Presence (story #535)
+
+`sql_scripts/450_user_last_seen.sql` (idempotent, with a `_remove` script) adds `"Users"."LastSeenAt"` (NULL until the first heartbeat). The property is marked
+`[JsonIgnore]`, so it is never serialized with a user; it is only exposed through `api/friends`.
+
+| Endpoint | Behaviour |
+|---|---|
+| `POST api/presence/heartbeat` | The signed-in member says they are active. Needs sign-in (**401**); the member always comes from the token. **200** `{ recorded: true }` when the time was written, `{ recorded: false }` when the previous heartbeat was less than **1 minute** ago (nothing is written). **404** for a banned or unknown member. |
+
+A member counts as **online** when `LastSeenAt` is within the last **5 minutes** (`PresenceRules.OnlineWindow`). The website sends a heartbeat every minute while a member is
+signed in and the tab is visible. Only accepted friends can read presence (through `api/friends`); strangers, people with a pending request and members who are not friends get nothing.
 
 ## Notifications (story #534)
 
@@ -58,8 +71,10 @@ brackets removed, on one line and at most 80 characters; the bell shows it as pl
 
 ## Tests
 
-`cd tag-web-api\tag-web-api\tests; dotnet test -c Release --filter "FullyQualifiedName~FriendshipTests|FullyQualifiedName~FriendNotificationTests"` runs
-`42_FriendshipTests.cs` and `43_FriendNotificationTests.cs`. The notification tests cover: the asked member (and only they) is notified, acceptance notifies the
+`cd tag-web-api\tag-web-api\tests; dotnet test -c Release --filter "FullyQualifiedName~FriendshipTests|FullyQualifiedName~FriendNotificationTests|FullyQualifiedName~PresenceTests"` runs
+`42_FriendshipTests.cs`, `43_FriendNotificationTests.cs` and `44_PresenceTests.cs`. The presence tests cover: signed out refused, one write per minute, only the caller's own time,
+banned members refused, friends listed online first and strangers never listed, the limit, presence only on the friends list (not the request lists), the 5-minute rule and that `LastSeenAt` is never serialized
+with a user. The notification tests cover: the asked member (and only they) is notified, acceptance notifies the
 requester, reject/cancel/remove notify nobody, a re-sent request notifies again but the same one only once, banned recipients, failures never fail the action,
 names are short and plain, and hidden, banned or blocked members cannot send requests. The friendship tests cover: signed out is refused everywhere,
 a request is stored from the caller, invalid targets, duplicates and cross requests, only the addressee accepts or rejects, reject allows a new request,

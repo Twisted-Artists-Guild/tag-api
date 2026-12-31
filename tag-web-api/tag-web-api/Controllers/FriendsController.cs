@@ -15,7 +15,9 @@ public class FriendTargetRequest
     public int UserId { get; set; }
 }
 
-public record FriendDto(int UserId, string? Username, string? DisplayName, DateTime Since);
+public record FriendDto(int UserId, string? Username, string? DisplayName, DateTime Since, bool? Online = null, DateTime? LastSeenAt = null);
+
+public record FriendPresenceDto(int UserId, string? Username, string? DisplayName, bool Online, DateTime? LastSeenAt);
 
 public record FriendPage(List<FriendDto> Items, int Total, int Page, int PageSize);
 
@@ -62,7 +64,45 @@ public class FriendsController : ControllerBase
         var rows = this.context.Friendships.AsNoTracking()
             .Where(f => f.Status == Friendship.Accepted && (f.RequesterUserID == me.Value || f.AddresseeUserID == me.Value))
             .Select(f => new FriendRow { OtherId = f.RequesterUserID == me.Value ? f.AddresseeUserID : f.RequesterUserID, When = f.RespondedAt ?? f.CreatedAt });
-        return this.Ok(await this.ToPageAsync(rows, page, pageSize).ConfigureAwait(false));
+        return this.Ok(await this.ToPageAsync(rows, page, pageSize, includePresence: true).ConfigureAwait(false));
+    }
+
+    /// <summary>
+    /// My accepted friends with their presence, most recently seen first, so friends who are online come first. At most
+    /// <paramref name="limit"/> (default 50, up to 100). Only accepted friends are ever included.
+    /// </summary>
+    [HttpGet("presence")]
+    public async Task<IActionResult> Presence([FromQuery] int limit = 50)
+    {
+        var me = VenueAccess.GetUserId(this.User);
+        if (me == null)
+        {
+            return this.Unauthorized();
+        }
+
+        limit = limit < 1 ? 50 : Math.Min(limit, MaxPageSize);
+        var rows = this.context.Friendships.AsNoTracking()
+            .Where(f => f.Status == Friendship.Accepted && (f.RequesterUserID == me.Value || f.AddresseeUserID == me.Value))
+            .Select(f => new FriendRow { OtherId = f.RequesterUserID == me.Value ? f.AddresseeUserID : f.RequesterUserID, When = f.CreatedAt });
+
+        var friends = await (from r in rows
+                             join u in this.context.Users.AsNoTracking() on r.OtherId equals u.UserID
+                             where !u.MembershipBanned && !u.IsModerationBlocked && !u.HideFromPublic
+                             select new { u.UserID, u.Username, u.PreferredName, u.FirstName, u.LastSeenAt })
+            .OrderByDescending(v => v.LastSeenAt.HasValue)
+            .ThenByDescending(v => v.LastSeenAt)
+            .ThenBy(v => v.UserID)
+            .Take(limit)
+            .ToListAsync()
+            .ConfigureAwait(false);
+
+        var now = DateTime.UtcNow;
+        return this.Ok(friends.Select(v => new FriendPresenceDto(
+            v.UserID,
+            v.Username,
+            v.PreferredName ?? v.FirstName ?? v.Username,
+            PresenceRules.IsOnline(v.LastSeenAt, now),
+            v.LastSeenAt)).ToList());
     }
 
     /// <summary>Requests other members sent me that I have not answered, newest first.</summary>
@@ -304,8 +344,8 @@ public class FriendsController : ControllerBase
         this.context.Friendships.FirstOrDefaultAsync(f =>
             f.Status == Friendship.Pending && f.RequesterUserID == requester && f.AddresseeUserID == addressee);
 
-    // Joins the other member's name and leaves out banned, blocked and hidden members.
-    private async Task<FriendPage> ToPageAsync(IQueryable<FriendRow> rows, int page, int pageSize)
+    // Joins the other member's name and leaves out banned, blocked and hidden members. Presence is only filled in for friends.
+    private async Task<FriendPage> ToPageAsync(IQueryable<FriendRow> rows, int page, int pageSize, bool includePresence = false)
     {
         page = Math.Max(page, 1);
         pageSize = pageSize < 1 ? DefaultPageSize : Math.Min(pageSize, MaxPageSize);
@@ -313,7 +353,7 @@ public class FriendsController : ControllerBase
         var visible = from r in rows
                       join u in this.context.Users.AsNoTracking() on r.OtherId equals u.UserID
                       where !u.MembershipBanned && !u.IsModerationBlocked && !u.HideFromPublic
-                      select new { r.When, u.UserID, u.Username, u.PreferredName, u.FirstName };
+                      select new { r.When, u.UserID, u.Username, u.PreferredName, u.FirstName, u.LastSeenAt };
 
         var total = await visible.CountAsync().ConfigureAwait(false);
         var items = await visible
@@ -324,8 +364,15 @@ public class FriendsController : ControllerBase
             .ToListAsync()
             .ConfigureAwait(false);
 
+        var now = DateTime.UtcNow;
         return new FriendPage(
-            items.Select(v => new FriendDto(v.UserID, v.Username, v.PreferredName ?? v.FirstName ?? v.Username, v.When)).ToList(),
+            items.Select(v => new FriendDto(
+                v.UserID,
+                v.Username,
+                v.PreferredName ?? v.FirstName ?? v.Username,
+                v.When,
+                includePresence ? PresenceRules.IsOnline(v.LastSeenAt, now) : null,
+                includePresence ? v.LastSeenAt : null)).ToList(),
             total,
             page,
             pageSize);
