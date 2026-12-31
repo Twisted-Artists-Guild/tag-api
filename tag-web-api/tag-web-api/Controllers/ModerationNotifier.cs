@@ -21,12 +21,12 @@ public class ModerationNotifier
     public const string ReporterUrl = "/portal/user";
 
     private readonly TAGDBContext _context;
-    private readonly NotificationPinger? _pinger;
+    private readonly NotificationSaver _saver;
 
     public ModerationNotifier(TAGDBContext context, NotificationPinger? pinger = null)
     {
         _context = context;
-        _pinger = pinger;
+        _saver = new NotificationSaver(context, pinger);
     }
 
     /// <summary>
@@ -118,53 +118,5 @@ public class ModerationNotifier
     private static string Clean(string targetType) =>
         ContentReportRules.NormalizeTargetType(targetType) ?? "item";
 
-    // Saves the notifications, skipping any already made under the same key and tolerating a duplicate made at the same moment.
-    private async Task SaveAsync(IEnumerable<UserNotification> items)
-    {
-        var list = items.ToList();
-        var keys = list.Select(n => n.DedupeKey!).ToList();
-        var existing = (await _context.UserNotifications.AsNoTracking()
-            .Where(n => n.DedupeKey != null && keys.Contains(n.DedupeKey))
-            .Select(n => n.DedupeKey!)
-            .ToListAsync()).ToHashSet();
-        list = list.Where(n => !existing.Contains(n.DedupeKey!)).ToList();
-        if (list.Count == 0)
-        {
-            return;
-        }
-
-        var saved = new List<UserNotification>();
-        _context.UserNotifications.AddRange(list);
-        try
-        {
-            await _context.SaveChangesAsync();
-            saved = list;
-        }
-        catch (DbUpdateException)
-        {
-            foreach (var entry in _context.ChangeTracker.Entries<UserNotification>().Where(e => e.State == EntityState.Added).ToList())
-            {
-                entry.State = EntityState.Detached;
-            }
-
-            foreach (var item in list)
-            {
-                try
-                {
-                    _context.UserNotifications.Add(item);
-                    await _context.SaveChangesAsync();
-                    saved.Add(item);
-                }
-                catch (DbUpdateException)
-                {
-                    _context.Entry(item).State = EntityState.Detached;
-                }
-            }
-        }
-
-        if (_pinger != null)
-        {
-            await _pinger.PingAsync(saved.Select(n => n.UserID));
-        }
-    }
+    private Task SaveAsync(IEnumerable<UserNotification> items) => _saver.SaveAsync(items);
 }

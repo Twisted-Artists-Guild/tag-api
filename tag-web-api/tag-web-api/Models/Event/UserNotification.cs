@@ -31,6 +31,8 @@ public static class NotificationKinds
 
     // Sent to the person who reported content once a moderator has reviewed it (story #508).
     public const string ContentReportReviewed = "ContentReportReviewed";
+    public const string FriendRequestReceived = "FriendRequestReceived";
+    public const string FriendRequestAccepted = "FriendRequestAccepted";
 
     public static bool IsReminder(string kind) => kind is Reminder24h or Reminder2h or Reminder30m;
 }

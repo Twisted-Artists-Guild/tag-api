@@ -49,6 +49,10 @@ public class User
 
     public bool HideFromPublic { get; set; }
 
+    // Last heartbeat of the member's browser (see PresenceController). Never serialized: only friends read it, through api/friends.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTime? LastSeenAt { get; set; }
+
     public bool IsPublished { get; set; }
 
     public bool IsModerationBlocked { get; set; }
